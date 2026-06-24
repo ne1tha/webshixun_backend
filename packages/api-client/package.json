@@ -1,0 +1,17 @@
+{
+  "name": "@edu/api-client",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@edu/contracts": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "check-types": "tsc -p tsconfig.json --noEmit"
+  }
+}

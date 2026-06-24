@@ -1,0 +1,11 @@
+{
+  "name": "@edu/lms-core",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "echo lms-core dev placeholder",
+    "build": "echo lms-core build placeholder",
+    "lint": "echo lms-core lint placeholder",
+    "check-types": "echo lms-core check-types placeholder"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@edu/gateway",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "echo gateway dev placeholder",
+    "build": "echo gateway build placeholder",
+    "lint": "echo gateway lint placeholder",
+    "check-types": "echo gateway check-types placeholder"
+  }
+}

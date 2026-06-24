@@ -1,0 +1,11 @@
+{
+  "name": "edu-platform",
+  "private": true,
+  "packageManager": "pnpm@10.13.0",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "check-types": "turbo run check-types"
+  }
+}
