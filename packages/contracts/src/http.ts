@@ -1,5 +1,2 @@
-export type ApiEnvelope<T> = {
-  data: T;
-  requestId?: string;
-  message?: string;
-};
+export type { ApiEnvelope, PageInfo, PageRequest, PaginatedEnvelope } from './dto';
+export type { ErrorResponse } from './errors';

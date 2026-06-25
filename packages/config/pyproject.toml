@@ -1,0 +1,20 @@
+[project]
+name = "edu-config"
+version = "0.0.0"
+description = "Shared configuration surface for python-data-nexus services."
+requires-python = ">=3.11"
+dependencies = [
+  "opentelemetry-sdk>=1.24",
+  "opentelemetry-instrumentation-fastapi>=0.45b0",
+  "opentelemetry-instrumentation-sqlalchemy>=0.45b0",
+  "opentelemetry-instrumentation-redis>=0.45b0",
+  "opentelemetry-instrumentation-httpx>=0.45b0",
+  "opentelemetry-exporter-otlp-proto-grpc>=1.24",
+  "prometheus-fastapi-instrumentator>=0.9",
+  "structlog>=24.0",
+  "pydantic-settings>=2.0"
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["../.."]
+testpaths = ["tests"]
