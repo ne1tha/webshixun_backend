@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: edu-config
+Version: 0.0.0
+Summary: Shared configuration surface for python-data-nexus services.
+Requires-Python: >=3.11
+Requires-Dist: opentelemetry-sdk>=1.24
+Requires-Dist: opentelemetry-instrumentation-fastapi>=0.45b0
+Requires-Dist: opentelemetry-instrumentation-sqlalchemy>=0.45b0
+Requires-Dist: opentelemetry-instrumentation-redis>=0.45b0
+Requires-Dist: opentelemetry-instrumentation-httpx>=0.45b0
+Requires-Dist: opentelemetry-exporter-otlp-proto-grpc>=1.24
+Requires-Dist: prometheus-fastapi-instrumentator>=0.9
+Requires-Dist: structlog>=24.0
+Requires-Dist: pydantic-settings>=2.0

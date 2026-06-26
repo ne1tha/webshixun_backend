@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any
+
+
+class ErrorCode(StrEnum):
+    BAD_REQUEST = "BAD_REQUEST"
+    VALIDATION_ERROR = "VALIDATION_ERROR"
+    AUTH_INVALID_CREDENTIALS = "AUTH_INVALID_CREDENTIALS"
+    AUTH_EXPIRED = "AUTH_EXPIRED"
+    AUTH_REQUIRED = "AUTH_REQUIRED"
+    FORBIDDEN = "FORBIDDEN"
+    NOT_FOUND = "NOT_FOUND"
+    CONFLICT = "CONFLICT"
+    RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
+    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+    UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
+    TRUST_LEVEL_INSUFFICIENT = "TRUST_LEVEL_INSUFFICIENT"
+    RESOURCE_TRUST_MISMATCH = "RESOURCE_TRUST_MISMATCH"
+    INDEPENDENT_PHASE_LOCKED = "INDEPENDENT_PHASE_LOCKED"
+    GRADE_VERSION_CONFLICT = "GRADE_VERSION_CONFLICT"
+    SESSION_LOCKED = "SESSION_LOCKED"
+    NODE_PROPOSAL_DUPLICATE = "NODE_PROPOSAL_DUPLICATE"
+    NODE_PROPOSAL_NOT_VOTING = "NODE_PROPOSAL_NOT_VOTING"
+    NODE_PROPOSAL_SELF_VOTE = "NODE_PROPOSAL_SELF_VOTE"
+    NODE_PROPOSAL_ALREADY_REVIEWED = "NODE_PROPOSAL_ALREADY_REVIEWED"
+    SESSION_NOT_FOUND = "SESSION_NOT_FOUND"
+    SESSION_EXPIRED = "SESSION_EXPIRED"
+    PAUSE_TIMEOUT = "PAUSE_TIMEOUT"
+    CONTEXT_LOST = "CONTEXT_LOST"
+
+
+ERROR_HTTP_STATUS: dict[ErrorCode, int] = {
+    ErrorCode.BAD_REQUEST: 400,
+    ErrorCode.VALIDATION_ERROR: 422,
+    ErrorCode.AUTH_INVALID_CREDENTIALS: 401,
+    ErrorCode.AUTH_EXPIRED: 401,
+    ErrorCode.AUTH_REQUIRED: 401,
+    ErrorCode.FORBIDDEN: 403,
+    ErrorCode.NOT_FOUND: 404,
+    ErrorCode.CONFLICT: 409,
+    ErrorCode.RATE_LIMIT_EXCEEDED: 429,
+    ErrorCode.INTERNAL_ERROR: 500,
+    ErrorCode.SERVICE_UNAVAILABLE: 503,
+    ErrorCode.UPSTREAM_TIMEOUT: 504,
+    ErrorCode.TRUST_LEVEL_INSUFFICIENT: 403,
+    ErrorCode.RESOURCE_TRUST_MISMATCH: 422,
+    ErrorCode.INDEPENDENT_PHASE_LOCKED: 403,
+    ErrorCode.GRADE_VERSION_CONFLICT: 409,
+    ErrorCode.SESSION_LOCKED: 409,
+    ErrorCode.NODE_PROPOSAL_DUPLICATE: 409,
+    ErrorCode.NODE_PROPOSAL_NOT_VOTING: 400,
+    ErrorCode.NODE_PROPOSAL_SELF_VOTE: 403,
+    ErrorCode.NODE_PROPOSAL_ALREADY_REVIEWED: 409,
+    ErrorCode.SESSION_NOT_FOUND: 404,
+    ErrorCode.SESSION_EXPIRED: 401,
+    ErrorCode.PAUSE_TIMEOUT: 408,
+    ErrorCode.CONTEXT_LOST: 409,
+}
+
+
+def create_error_response(
+    error_code: ErrorCode,
+    message: str,
+    *,
+    request_id: str | None = None,
+    details: Any = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "error_code": error_code.value,
+        "message": message,
+    }
+    if request_id is not None:
+        payload["request_id"] = request_id
+    if details is not None:
+        payload["details"] = details
+    return payload

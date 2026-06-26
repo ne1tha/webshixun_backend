@@ -1,0 +1,15 @@
+[run]
+concurrency = thread,greenlet
+omit =
+    */lms_core/domain.py
+    */lms_core/repository.py
+    */lms_core/ralph_client.py
+
+[report]
+exclude_lines =
+    pragma: no cover
+    def __repr__
+    raise AssertionError
+    raise NotImplementedError
+    # IntegrityError rollback handlers require concurrent conflicting inserts
+    except IntegrityError

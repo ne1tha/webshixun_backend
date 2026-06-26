@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "echo lms-core dev placeholder",
-    "build": "echo lms-core build placeholder",
-    "lint": "echo lms-core lint placeholder",
-    "check-types": "echo lms-core check-types placeholder"
+    "dev": "PYTHONPATH=../.. uv run --with fastapi --with uvicorn --with pydantic-settings --with opentelemetry-api --with opentelemetry-sdk --with opentelemetry-exporter-otlp-proto-grpc --with opentelemetry-instrumentation-fastapi --with opentelemetry-instrumentation-sqlalchemy --with opentelemetry-instrumentation-redis --with opentelemetry-instrumentation-httpx --with sqlalchemy --with redis --with httpx --with structlog --with prometheus-fastapi-instrumentator uvicorn app:create_app --factory --host 0.0.0.0 --port 8000 --reload",
+    "build": "PYTHONPATH=../.. uv run python -m compileall app.py",
+    "lint": "PYTHONPATH=../.. uv run python -m py_compile app.py",
+    "check-types": "PYTHONPATH=../.. uv run --with fastapi --with pydantic-settings --with opentelemetry-api --with opentelemetry-sdk --with opentelemetry-exporter-otlp-proto-grpc --with opentelemetry-instrumentation-fastapi --with opentelemetry-instrumentation-sqlalchemy --with opentelemetry-instrumentation-redis --with opentelemetry-instrumentation-httpx --with sqlalchemy --with redis --with httpx --with structlog --with prometheus-fastapi-instrumentator python -c \"from app import create_app; app = create_app(); print(app.title)\"",
+    "test": "PYTHONPATH=../.. uv run --with pytest --with fastapi --with pydantic-settings --with opentelemetry-api --with opentelemetry-sdk --with opentelemetry-exporter-otlp-proto-grpc --with opentelemetry-instrumentation-fastapi --with opentelemetry-instrumentation-sqlalchemy --with opentelemetry-instrumentation-redis --with opentelemetry-instrumentation-httpx --with sqlalchemy --with redis --with httpx --with structlog --with prometheus-fastapi-instrumentator pytest tests/test_app.py"
   }
 }

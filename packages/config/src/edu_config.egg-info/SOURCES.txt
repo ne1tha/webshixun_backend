@@ -1,0 +1,8 @@
+README.md
+pyproject.toml
+src/edu_config.egg-info/PKG-INFO
+src/edu_config.egg-info/SOURCES.txt
+src/edu_config.egg-info/dependency_links.txt
+src/edu_config.egg-info/requires.txt
+src/edu_config.egg-info/top_level.txt
+tests/test_observability_config.py

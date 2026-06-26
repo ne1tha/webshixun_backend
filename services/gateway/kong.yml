@@ -1,0 +1,176 @@
+_format_version: "3.0"
+_transform: true
+
+consumers:
+  - username: lms-issuer
+    jwt_secrets:
+      - key: edu-platform-local
+        algorithm: RS256
+        rsa_public_key: |
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAstORdq6WyZASq7pSuc/s
+          naRaUTDldVYXuyx+RTFjtJGX+RiJgtsyDMWVOA816iDRjIKT7rSn2/t1GYydggHr
+          rc8TO+xY2ck5F5dLig1Kn0zt3TKADtmD1cXjEOTGdumBw7jknwBvg+mKiNvGcxA4
+          UCSqGyOxQqDW8MhTiP146O9kNcLWfj+UBo1kiQ0ZlzY09IpFsVDCC20TTCkeLbFD
+          sj2XXFB/ySbOYGnI2iZrALrWaKcMlIdVWE7aXycL1n54bw1sB+0f6hLLl8emWqpW
+          mQrwewYBvzE/6bLjY+w+9cRnw3xeduNgZgTYTQbNKTE4T1ar+IVhmXz68mMpF0E8
+          6QIDAQAB
+          -----END PUBLIC KEY-----
+
+services:
+  - name: lms-core
+    url: http://lms-core:8000
+    routes:
+      - name: lms-core-health
+        paths:
+          - /health
+          - /ready
+          - /metrics
+        strip_path: false
+        protocols:
+          - http
+          - https
+      - name: lms-core-api
+        paths:
+          - /api/v1
+          - /auth
+        strip_path: false
+        protocols:
+          - http
+          - https
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: local
+
+  - name: community
+    url: http://community:8001
+    routes:
+      - name: community-api
+        paths:
+          - /api/v1/community
+          - /api/v1/resources
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: local
+
+  - name: discussion
+    url: http://discussion:8002
+    routes:
+      - name: discussion-api
+        paths:
+          - /api/v1/discussion
+          - /api/v1/threads
+          - /api/v1/annotations
+          - /api/v1/peer-reviews
+        strip_path: false
+        protocols:
+          - http
+          - https
+          - ws
+          - wss
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: local
+
+  - name: lightrag
+    url: http://lightrag:8020
+    routes:
+      - name: lightrag-api
+        paths:
+          - /api/v1/kg
+          - /api/v1/qa
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: local
+
+  - name: ai-tutor
+    url: http://ai-tutor:8022
+    routes:
+      - name: ai-tutor-ws
+        paths:
+          - /api/v1/tutor/turn
+        strip_path: false
+        protocols:
+          - http
+          - https
+          - ws
+          - wss
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 10
+              policy: local
+      - name: ai-tutor-api
+        paths:
+          - /api/v1/tutor
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 10
+              policy: local
+
+  - name: ralph-lrs
+    url: http://ralph-lrs:8100
+    routes:
+      - name: ralph-lrs-api
+        paths:
+          - /xAPI
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              run_on_preflight: false
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: local
