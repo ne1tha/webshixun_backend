@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel
+from sqlalchemy import select
 
 from packages.contracts import ErrorCode
 
@@ -43,6 +45,181 @@ def _require_internal_key(
 analytics_router = APIRouter(tags=["analytics"])
 internal_router = APIRouter(tags=["internal"])
 review_router = APIRouter(tags=["submissions"])
+
+
+class KTInteractionEvent(BaseModel):
+    student_id: str
+    kc_id: str
+    course_id: str
+    interactions: list[dict]  # [{concept_id, question_id, correct, timestamp}]
+    interaction_count: int
+    kc_names: list[str] = []
+
+
+class KTInteractionResponse(BaseModel):
+    student_id: str
+    kc_id: str
+    mastery_prob: float
+    updated_kc_ids: list[str] = []
+    misconceptions: list[str]
+    updated_at: str
+
+
+class ResolveActorRequest(BaseModel):
+    actor_name: str
+
+
+class ResolveActorResponse(BaseModel):
+    student_id: str | None
+    resolved: bool
+
+
+@internal_router.post("/students/resolve-actor", response_model=ResolveActorResponse)
+async def resolve_actor(
+    request: ResolveActorRequest,
+    db=Depends(get_db_session),
+    _key: None = Depends(_require_internal_key),
+) -> ResolveActorResponse:
+    """Resolve an xAPI actor.account.name to the canonical student UUID."""
+    from ..models import StudentModel
+
+    result = await db.execute(
+        select(StudentModel.id).where(StudentModel.email == request.actor_name).limit(1)
+    )
+    student_id = result.scalar_one_or_none()
+    if student_id is None:
+        result = await db.execute(
+            select(StudentModel.id)
+            .where(StudentModel.profile_json["actor_name"].as_string() == request.actor_name)
+            .limit(1)
+        )
+        student_id = result.scalar_one_or_none()
+    return ResolveActorResponse(
+        student_id=str(student_id) if student_id is not None else None,
+        resolved=student_id is not None,
+    )
+
+
+@internal_router.post("/kt/interactions", response_model=KTInteractionResponse)
+async def handle_kt_interaction(
+    event: KTInteractionEvent,
+    db=Depends(get_db_session),
+    _key: None = Depends(_require_internal_key),
+    settings: AppSettings = Depends(get_settings),
+) -> KTInteractionResponse:
+    """Receive xAPI-derived interactions, call pykt, write learner_state."""
+    import httpx
+    import os
+    from ..models import KnowledgeConceptModel
+
+    pykt_url = os.environ.get("PYKT_SERVICE_URL", "http://pykt-service:8000")
+
+    # Call pykt service
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{pykt_url.rstrip('/')}/api/v1/kt/infer",
+                json={
+                    "student_id": event.student_id,
+                    "interactions": event.interactions,
+                    "interaction_count": event.interaction_count,
+                    "kc_names": event.kc_names,
+                },
+                headers={"X-Internal-Key": settings.INTERNAL_API_KEY or ""},
+            )
+        if resp.status_code != 200:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=resp.status_code, detail="pykt call failed")
+        kt_result = resp.json()
+    except httpx.ConnectError:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="pykt service unreachable")
+    except httpx.TimeoutException:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="pykt service timeout")
+
+    kc_mastery = kt_result.get("kcMastery", {})
+    misconceptions = kt_result.get("misconceptions", [])
+
+    # Parse or resolve IDs. ETL should resolve actor names before posting; this
+    # fallback keeps the endpoint tolerant for direct internal callers.
+    try:
+        student_uuid = uuid.UUID(event.student_id)
+    except ValueError:
+        result = await db.execute(
+            text(
+                """
+                SELECT id
+                FROM student
+                WHERE email = :actor_name
+                   OR profile_json->>'actor_name' = :actor_name
+                LIMIT 1
+                """
+            ),
+            {"actor_name": event.student_id},
+        )
+        row = result.first()
+        if row is None:
+            return KTInteractionResponse(
+                student_id=event.student_id,
+                kc_id=event.kc_id,
+                mastery_prob=0.0,
+                updated_kc_ids=[],
+                misconceptions=[],
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+        student_uuid = row.id
+
+    try:
+        primary_kc_uuid = uuid.UUID(event.kc_id)
+    except ValueError:
+        primary_kc_uuid = None
+
+    now = datetime.now(timezone.utc)
+    svc = LearnerStateService(db)
+    updated: list[tuple[uuid.UUID, float]] = []
+
+    for kc_key, prob in kc_mastery.items():
+        kc_uuid: uuid.UUID | None = None
+        try:
+            kc_uuid = uuid.UUID(str(kc_key))
+        except ValueError:
+            result = await db.execute(
+                select(KnowledgeConceptModel.id)
+                .where(
+                    KnowledgeConceptModel.course_id == uuid.UUID(event.course_id),
+                    KnowledgeConceptModel.name == str(kc_key),
+                )
+                .limit(1)
+            )
+            kc_uuid = result.scalar_one_or_none()
+        if kc_uuid is None:
+            continue
+        mastery = float(prob)
+        await svc.update_mastery_prob(student_uuid, kc_uuid, mastery, last_review_at=now)
+        updated.append((kc_uuid, mastery))
+
+    if not updated and primary_kc_uuid is not None:
+        mastery = float(next(iter(kc_mastery.values()), 0.0))
+        await svc.update_mastery_prob(student_uuid, primary_kc_uuid, mastery, last_review_at=now)
+        updated.append((primary_kc_uuid, mastery))
+
+    # Update misconceptions with FIFO 20 limit
+    if misconceptions and updated:
+        await svc.update_misconceptions(
+            student_uuid, updated[0][0], misconceptions[:20], merge_strategy="fifo_20"
+        )
+    primary_kc = updated[0][0] if updated else (primary_kc_uuid or event.kc_id)
+    primary_mastery = updated[0][1] if updated else 0.0
+
+    return KTInteractionResponse(
+        student_id=str(student_uuid),
+        kc_id=str(primary_kc),
+        mastery_prob=primary_mastery,
+        updated_kc_ids=[str(kc_id) for kc_id, _mastery in updated],
+        misconceptions=misconceptions[:20],
+        updated_at=now.isoformat(),
+    )
 
 
 @internal_router.patch("/learner-state/{student_id}/{course_id}")
@@ -175,7 +352,7 @@ async def get_spaced_repetition_due(
     for ls, kc in rows:
         stability = float(ls.stability) if ls.stability is not None else None
         difficulty = float(ls.difficulty) if ls.difficulty is not None else 5.0
-        retrievability = _fsrs_retrievability(stability, ls.next_review_at, now)
+        retrievability = _fsrs_retrievability(stability, ls.last_review_at, now)
         due_reviews.append(SpacedRepetitionDueItem(
             kc_id=str(ls.kc_id),
             kc_name=kc.name,
@@ -209,7 +386,7 @@ async def submit_review_result(
         select(LearnerStateModel).where(
             LearnerStateModel.student_id == sid,
             LearnerStateModel.kc_id == kc_id,
-        )
+        ).with_for_update()
     )
     ls = result.scalar_one_or_none()
     if ls is None:

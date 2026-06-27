@@ -15,23 +15,39 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from packages.config.observability_config import ObservabilityConfig
 
+_tracing_configured = False
+_sqlalchemy_instrumented = False
+_redis_instrumented = False
+_httpx_instrumented = False
+
 
 def setup_tracing(config: ObservabilityConfig) -> None:
-    resource = Resource.create(
-        {
-            "service.name": config.SERVICE_NAME,
-            "deployment.environment": config.ENVIRONMENT,
-        }
-    )
-    provider = TracerProvider(resource=resource)
-    provider.add_span_processor(
-        BatchSpanProcessor(OTLPSpanExporter(endpoint=config.OTLP_ENDPOINT))
-    )
-    trace.set_tracer_provider(provider)
+    global _tracing_configured
+    global _sqlalchemy_instrumented, _redis_instrumented, _httpx_instrumented
 
-    SQLAlchemyInstrumentor().instrument()
-    RedisInstrumentor().instrument()
-    HTTPXClientInstrumentor().instrument()
+    if not _tracing_configured:
+        resource = Resource.create(
+            {
+                "service.name": config.SERVICE_NAME,
+                "deployment.environment": config.ENVIRONMENT,
+            }
+        )
+        provider = TracerProvider(resource=resource)
+        provider.add_span_processor(
+            BatchSpanProcessor(OTLPSpanExporter(endpoint=config.OTLP_ENDPOINT))
+        )
+        trace.set_tracer_provider(provider)
+        _tracing_configured = True
+
+    if not _sqlalchemy_instrumented:
+        SQLAlchemyInstrumentor().instrument()
+        _sqlalchemy_instrumented = True
+    if not _redis_instrumented:
+        RedisInstrumentor().instrument()
+        _redis_instrumented = True
+    if not _httpx_instrumented:
+        HTTPXClientInstrumentor().instrument()
+        _httpx_instrumented = True
 
 
 def setup_logging(config: ObservabilityConfig) -> None:

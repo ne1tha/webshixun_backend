@@ -53,6 +53,7 @@ SETTINGS = {
     "JWT_AUDIENCE": "edu-platform-clients",
     "RalphStatementsEndpoint": "http://ralph-lrs:8100/xAPI/statements",
     "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "REDIS_URL": "",
     "INTERNAL_API_KEY": "test-internal-secret",
 }
 
@@ -276,7 +277,9 @@ def _setup_submission(client):
     s_tok = s_login["access_token"]
     s_id = s_login["student_id"]
 
-    course = client.post("/api/v1/courses", json={"name": "GL"}, headers=_bearer(t_tok)).json()
+    course_r = client.post("/api/v1/courses", json={"name": "GL"}, headers=_bearer(t_tok))
+    assert course_r.status_code == 201, course_r.text
+    course = course_r.json()
     # Must publish before students can submit
     client.post(f"/api/v1/courses/{course['id']}/publish", headers=_bearer(t_tok))
     task = client.post(
@@ -386,7 +389,9 @@ def test_student_analytics_returns_own_data(client):
     s_login = _login(client, "ana-s@test.com")
     s_tok = s_login["access_token"]
     s_id = s_login["student_id"]
-    course = client.post("/api/v1/courses", json={"name": "Ana"}, headers=_bearer(t_tok)).json()
+    course_r = client.post("/api/v1/courses", json={"name": "Ana"}, headers=_bearer(t_tok))
+    assert course_r.status_code == 201, course_r.text
+    course = course_r.json()
     r = client.get(f"/api/v1/analytics/student/{s_id}?course_id={course['id']}", headers=_bearer(s_tok))
     assert r.status_code == 200
     assert r.json()["student_id"] == s_id

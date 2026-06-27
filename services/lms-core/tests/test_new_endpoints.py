@@ -1,5 +1,5 @@
 """Tests for new API endpoints: course students, student update, FSRS, feedback events,
-   grading engine error paths, notification mock, xapi_tracking data-driven scoring."""
+   grading engine error paths, local notification logging, xapi_tracking data-driven scoring."""
 from __future__ import annotations
 
 import json
@@ -7,7 +7,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app import create_app
+from lms_core.main import create_app
 
 PRIVATE_KEY = """-----BEGIN RSA PRIVATE KEY-----
 MIIEpAIBAAKCAQEAstORdq6WyZASq7pSuc/snaRaUTDldVYXuyx+RTFjtJGX+RiJ
@@ -57,7 +57,7 @@ SETTINGS = {
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def client():
     app = create_app(settings_override=SETTINGS)
     with TestClient(app) as c:
@@ -587,10 +587,10 @@ def test_xapi_tracking_no_duration_degrades_to_zero():
     asyncio.run(_run())
 
 
-# ── Notification mock validation ──────────────────────────────────────────────
+# ── Notification local logging validation ─────────────────────────────────────
 
-def test_notification_service_mock_logs_on_grading_return(client, caplog):
-    """After review, mock notification should have been dispatched (check structlog via service)."""
+def test_notification_service_local_logs_on_grading_return(client, caplog):
+    """After review, local notification logging should have been dispatched."""
     import logging
     t, s, course, task, sub = _setup_course_with_submission(client)
     r = client.patch(

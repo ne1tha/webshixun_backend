@@ -116,3 +116,19 @@ src-tauri/gen/schemas/
 **/src-tauri/gen/schemas/
 
 logs/
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+**/.pytest_cache/
+*.egg-info/
+.coverage
+**/.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+downloads/

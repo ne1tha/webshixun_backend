@@ -142,9 +142,9 @@ async def update_submission_status(db: AsyncSession, submission_id: uuid.UUID, s
         "grading": ("submitted",),
         "graded": ("grading", "returned"),
         "failed": ("grading",),
-        # submitted→returned is valid when a teacher manually publishes a grade
+        # submitted/grading→returned is valid when a teacher manually publishes a grade
         # before the async grading Celery task completes.
-        "returned": ("graded", "failed", "submitted"),
+        "returned": ("graded", "failed", "submitted", "grading"),
         # undo-publish reverts returned→graded; only allowed from returned state.
         # Using explicit allowlist prevents undo from overwriting in-progress grading.
     }
@@ -190,10 +190,12 @@ async def get_learner_state(db: AsyncSession, student_id: uuid.UUID, kc_id: uuid
 
 async def upsert_learner_state(db: AsyncSession, student_id: uuid.UUID, kc_id: uuid.UUID, **kwargs: Any) -> LearnerStateModel:
     result = await db.execute(
-        select(LearnerStateModel).where(
+        select(LearnerStateModel)
+        .where(
             LearnerStateModel.student_id == student_id,
             LearnerStateModel.kc_id == kc_id,
         )
+        .with_for_update()
     )
     row = result.scalar_one_or_none()
     if row is None:

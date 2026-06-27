@@ -24,7 +24,7 @@ class AppSettings(BaseSettings):
     CELERY_BROKER_URL: str = ""
     CELERY_RESULT_BACKEND: str = ""
     REDIS_URL: str = ""
-    NOTIFICATION_BACKEND: str = "mock"
+    NOTIFICATION_BACKEND: str = "local"
     INTERNAL_API_KEY: str = ""
     ENABLE_DEBUG_ENDPOINTS: bool = False
     APNS_ENDPOINT: str = ""

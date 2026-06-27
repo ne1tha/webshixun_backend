@@ -3,11 +3,10 @@ from __future__ import annotations
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Any
 
 import structlog
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from packages.config.observability_config import ObservabilityConfig
@@ -52,11 +51,16 @@ if DATABASE_URL:
             server_default=text("now()"),
             nullable=False,
         ),
+        Column("verb_iri", String(255), nullable=True),
+        Column("event_type", String(100), nullable=True),
         Index("ix_xapi_statements_statement_id", "statement_id"),
+        Index("ix_xapi_statements_verb_iri", "verb_iri"),
+        Index("ix_xapi_statements_event_type", "event_type"),
     )
 
 # ── In-memory fallback ────────────────────────────────────────────────────────
 _statements: list[dict[str, Any]] = []
+_void_ids: set[str] = set()
 
 
 @asynccontextmanager
@@ -83,91 +87,10 @@ async def ready() -> JSONResponse:
     return JSONResponse(status_code=200, content={"status": "ready", "checks": {"store": "ok"}})
 
 
-@app.post("/xAPI/statements", status_code=status.HTTP_200_OK)
-async def post_statements(request: Request) -> list[str]:
-    body = await request.json()
-    statements = body if isinstance(body, list) else [body]
-    ids: list[str] = []
+# ── xAPI routes (full CRUD + about) ──────────────────────────────────────────
+from app.routers.statements_router import router as statements_router  # noqa: E402
 
-    if engine is not None:
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        async with AsyncSessionLocal() as session:
-            async with session.begin():
-                for stmt in statements:
-                    sid = stmt.get("id") or str(uuid.uuid4())
-                    stmt["id"] = sid
-                    ins = pg_insert(xapi_statements).values(
-                        id=uuid.uuid4(),
-                        statement_id=sid,
-                        statement=stmt,
-                    ).on_conflict_do_nothing(index_elements=["statement_id"])
-                    await session.execute(ins)
-                    ids.append(sid)
-                    log.info("xapi_statement_stored", statement_id=sid,
-                             verb=stmt.get("verb", {}).get("id", ""))
-    else:
-        for stmt in statements:
-            sid = stmt.get("id") or str(uuid.uuid4())
-            stmt["id"] = sid
-            stmt["stored"] = datetime.now(timezone.utc).isoformat()
-            _statements.append(stmt)
-            ids.append(sid)
-            log.info("xapi_statement_stored", statement_id=sid,
-                     verb=stmt.get("verb", {}).get("id", ""))
-
-    return ids
-
-
-def _match_agent(stmt: dict[str, Any], agent: str) -> bool:
-    """Return True if stmt's actor matches the agent identifier.
-
-    Supports two xAPI actor formats:
-    - mbox:    mailto:user@example.com
-    - account: name field of actor.account (bare value or prefixed with 'account:')
-    """
-    actor = stmt.get("actor") or stmt.get("agent") or {}
-    if agent.startswith("mailto:"):
-        return actor.get("mbox", "") == agent
-    bare = agent.removeprefix("account:")
-    account = actor.get("account") or {}
-    return account.get("name", "") == bare
-
-
-@app.get("/xAPI/statements")
-async def get_statements(
-    verb: str | None = None,
-    agent: str | None = None,
-) -> dict[str, Any]:
-    if engine is not None:
-        from sqlalchemy import select
-
-        async with AsyncSessionLocal() as session:
-            q = select(xapi_statements.c.statement)
-            if verb:
-                q = q.where(
-                    xapi_statements.c.statement["verb"]["id"].as_string() == verb
-                )
-            if agent:
-                if agent.startswith("mailto:"):
-                    q = q.where(
-                        xapi_statements.c.statement["actor"]["mbox"].as_string() == agent
-                    )
-                else:
-                    bare = agent.removeprefix("account:")
-                    q = q.where(
-                        xapi_statements.c.statement["actor"]["account"]["name"].as_string() == bare
-                    )
-            rows = (await session.execute(q)).scalars().all()
-        return {"statements": list(rows), "more": ""}
-    else:
-        results = list(_statements)
-        if verb:
-            results = [s for s in results if s.get("verb", {}).get("id") == verb]
-        if agent:
-            results = [s for s in results if _match_agent(s, agent)]
-        return {"statements": results, "more": ""}
-
+app.include_router(statements_router)
 
 FastAPIInstrumentor.instrument_app(app)
 Instrumentator(

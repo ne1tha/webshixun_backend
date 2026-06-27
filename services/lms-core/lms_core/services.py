@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text, update as sa_update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -354,7 +354,14 @@ class TaskService:
         return [task_to_dto(t) for t in tasks]
 
     async def submit(self, *, task_id: str, student_id: str, task_type: str, content_url: str) -> dict[str, str]:
-        task = await repo.get_task(self.db, uuid.UUID(task_id))
+        task_uuid = uuid.UUID(task_id)
+        student_uuid = uuid.UUID(student_id)
+        locked_task_result = await self.db.execute(
+            select(TaskModel).where(TaskModel.id == task_uuid).with_for_update()
+        )
+        task = locked_task_result.scalar_one_or_none()
+        if task is None:
+            raise ContractHTTPError(ErrorCode.NOT_FOUND, f"Task {task_id} not found")
         if task.type != task_type:
             raise ContractHTTPError(ErrorCode.BAD_REQUEST, "task_type 与任务类型不匹配")
 
@@ -367,8 +374,8 @@ class TaskService:
         result = await self.db.execute(
             select(SubmissionModel)
             .where(
-                SubmissionModel.task_id == uuid.UUID(task_id),
-                SubmissionModel.student_id == uuid.UUID(student_id),
+                SubmissionModel.task_id == task_uuid,
+                SubmissionModel.student_id == student_uuid,
             )
             .with_for_update()
         )
@@ -381,8 +388,8 @@ class TaskService:
         try:
             submission = await repo.create_submission(
                 self.db,
-                student_id=uuid.UUID(student_id),
-                task_id=uuid.UUID(task_id),
+                student_id=student_uuid,
+                task_id=task_uuid,
                 content_path=content_url,
                 status="submitted",
                 rubric_scores={},
@@ -485,10 +492,153 @@ class LearnerStateService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
+    # ── typed write helpers ───────────────────────────────────────────────────
+
+    async def update_mastery_prob(
+        self,
+        student_id: uuid.UUID,
+        kc_id: uuid.UUID,
+        mastery_prob: float,
+        confidence: float = 1.0,
+        last_review_at: datetime | None = None,
+    ) -> None:
+        """Update mastery_prob using GREATEST semantics (never go backward).
+
+        Optionally writes last_review_at when provided.
+        """
+        from datetime import timedelta
+
+        now = datetime.now(timezone.utc)
+        initial_review_at = last_review_at
+        result = await self.db.execute(
+            select(LearnerStateModel)
+            .where(
+                LearnerStateModel.student_id == student_id,
+                LearnerStateModel.kc_id == kc_id,
+            )
+            .with_for_update()
+        )
+        row = result.scalar_one_or_none()
+        if row is None:
+            self.db.add(
+                LearnerStateModel(
+                    student_id=student_id,
+                    kc_id=kc_id,
+                    mastery_prob=mastery_prob,
+                    misconceptions=[],
+                    last_review_at=initial_review_at,
+                    next_review_at=(initial_review_at or now) + timedelta(days=1),
+                )
+            )
+            return
+
+        update_values: dict[str, Any] = {
+            "mastery_prob": func.greatest(LearnerStateModel.mastery_prob, mastery_prob),
+        }
+        if last_review_at is not None:
+            update_values["last_review_at"] = last_review_at
+        await self.db.execute(
+            sa_update(LearnerStateModel)
+            .where(
+                LearnerStateModel.student_id == student_id,
+                LearnerStateModel.kc_id == kc_id,
+            )
+            .values(**update_values)
+        )
+
+    async def update_fsrs_fields(
+        self,
+        student_id: uuid.UUID,
+        kc_id: uuid.UUID,
+        fsrs_stability: float,
+        fsrs_difficulty: float,
+        fsrs_due: datetime,
+        review_count: int,
+    ) -> None:
+        """Update FSRS scheduling fields only."""
+        result = await self.db.execute(
+            select(LearnerStateModel)
+            .where(
+                LearnerStateModel.student_id == student_id,
+                LearnerStateModel.kc_id == kc_id,
+            )
+            .with_for_update()
+        )
+        row = result.scalar_one_or_none()
+        if row is None:
+            row = LearnerStateModel(
+                student_id=student_id,
+                kc_id=kc_id,
+                mastery_prob=0.0,
+                misconceptions=[],
+                stability=fsrs_stability,
+                difficulty=fsrs_difficulty,
+                next_review_at=fsrs_due,
+                reps=review_count,
+            )
+            self.db.add(row)
+        else:
+            row.stability = fsrs_stability
+            row.difficulty = fsrs_difficulty
+            row.next_review_at = fsrs_due
+            row.reps = review_count
+
+    async def update_misconceptions(
+        self,
+        student_id: uuid.UUID,
+        kc_id: uuid.UUID,
+        misconceptions: list[str],
+        merge_strategy: str = "deduplicate",
+    ) -> None:
+        """Update misconceptions field only."""
+        result = await self.db.execute(
+            select(LearnerStateModel)
+            .where(
+                LearnerStateModel.student_id == student_id,
+                LearnerStateModel.kc_id == kc_id,
+            )
+            .with_for_update()
+        )
+        row = result.scalar_one_or_none()
+        if row is None:
+            row = LearnerStateModel(
+                student_id=student_id,
+                kc_id=kc_id,
+                mastery_prob=0.0,
+                misconceptions=list(misconceptions),
+            )
+            self.db.add(row)
+        else:
+            if merge_strategy == "replace":
+                row.misconceptions = list(misconceptions)
+            elif merge_strategy == "append":
+                row.misconceptions = list(row.misconceptions) + list(misconceptions)
+            elif merge_strategy == "fifo_20":
+                # New items prepended so they appear first; deduplicate preserving new order
+                combined = list(misconceptions) + list(row.misconceptions)
+                seen: set[str] = set()
+                unique: list[str] = []
+                for item in combined:
+                    if item not in seen:
+                        seen.add(item)
+                        unique.append(item)
+                row.misconceptions = unique[:20]  # keep most recent 20 (new items at front)
+            else:  # deduplicate (default)
+                new_list = list(
+                    dict.fromkeys(list(row.misconceptions) + list(misconceptions))
+                )
+                # After deduplication, apply FIFO 20-item limit
+                if len(new_list) > 20:
+                    new_list = new_list[-20:]  # keep most recent 20
+                row.misconceptions = new_list
+
+    # ── orchestrator ─────────────────────────────────────────────────────────
+
     async def patch(self, student_id: str, course_id: str, request: LearnerStatePatchRequest) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         sid = uuid.UUID(student_id)
         cid = uuid.UUID(course_id)
+        await self.db.execute(text("LOCK TABLE learner_state IN SHARE ROW EXCLUSIVE MODE"))
         for kc_name, mastery in request.kc_mastery_update.items():
             # Include course_id in UUID derivation so each course gets its own KC namespace
             kc_id = uuid.uuid5(_KC_NAMESPACE, f"{course_id}:{kc_name}")
@@ -520,31 +670,15 @@ class LearnerStateService:
                     except IntegrityError:
                         pass  # Already created by a concurrent request — savepoint rolled back, outer tx intact
 
-            result = await self.db.execute(
-                select(LearnerStateModel).where(
-                    LearnerStateModel.student_id == sid,
-                    LearnerStateModel.kc_id == kc_id,
-                )
-            )
-            row = result.scalar_one_or_none()
-            if row is None:
-                row = LearnerStateModel(
-                    student_id=sid,
-                    kc_id=kc_id,
-                    mastery_prob=mastery,
-                    misconceptions=[],
-                )
-                self.db.add(row)
-            else:
-                row.mastery_prob = mastery
+            # Delegate to typed write functions
+            await self.update_mastery_prob(sid, kc_id, mastery)
 
             if request.misconceptions_add:
-                if request.misconceptions_merge_strategy == "replace":
-                    row.misconceptions = list(request.misconceptions_add)
-                elif request.misconceptions_merge_strategy == "append":
-                    row.misconceptions = list(row.misconceptions) + list(request.misconceptions_add)
-                else:
-                    row.misconceptions = list(dict.fromkeys(list(row.misconceptions) + list(request.misconceptions_add)))
+                await self.update_misconceptions(
+                    sid, kc_id,
+                    list(request.misconceptions_add),
+                    merge_strategy=request.misconceptions_merge_strategy,
+                )
 
         try:
             await self.db.flush()

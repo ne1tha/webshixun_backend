@@ -5,11 +5,11 @@ import json
 import uuid
 import asyncio
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import create_app
+from lms_core.main import create_app
 
 SETTINGS = {
     "JWT_PRIVATE_KEY": """-----BEGIN RSA PRIVATE KEY-----
@@ -55,7 +55,7 @@ mQrwewYBvzE/6bLjY+w+9cRnw3xeduNgZgTYTQbNKTE4T1ar+IVhmXz68mMpF0E8
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def client():
     app = create_app(settings_override=SETTINGS)
     with TestClient(app) as c:
@@ -335,9 +335,9 @@ def test_fsrs_schedule_lapse_increments_lapses():
 
 # ── notifications: celery adapter ────────────────────────────────────────────
 
-def test_notification_service_mock_does_not_raise():
+def test_notification_service_local_does_not_raise():
     from lms_core.notifications import NotificationService
-    ns = NotificationService(backend="mock")
+    ns = NotificationService(backend="local")
     nid = ns.queue_notification(
         student_id=str(uuid.uuid4()),
         kind="test_event",
@@ -347,9 +347,9 @@ def test_notification_service_mock_does_not_raise():
     assert nid
 
 
-def test_notification_service_mock_all_channels():
+def test_notification_service_local_all_channels():
     from lms_core.notifications import NotificationService
-    ns = NotificationService(backend="mock")
+    ns = NotificationService(backend="local")
     for channel in ("apns", "fcm", "pushkit"):
         nid = ns.queue_notification(
             student_id=str(uuid.uuid4()),
@@ -579,22 +579,24 @@ def test_engine_cache_removed_for_cross_loop_safety():
 def test_celery_adapter_handles_dispatch_error():
     """CeleryNotificationAdapter.send must not raise if celery dispatch fails."""
     from lms_core.notifications import CeleryNotificationAdapter
-    from unittest.mock import patch, MagicMock
     import uuid
 
     adapter = CeleryNotificationAdapter("fcm")
-    with patch("lms_core.celery_tasks.send_fcm_notification") as mock_task:
-        mock_task.apply_async.side_effect = Exception("broker down")
-        # Should NOT raise
+    import lms_core.celery_tasks as _ct
+    class _FailTask:
+        def apply_async(self, *a, **k): raise Exception("broker down")
+    _orig = _ct.send_fcm_notification
+    _ct.send_fcm_notification = _FailTask()
+    try:
         adapter.send(str(uuid.uuid4()), str(uuid.uuid4()), {"kind": "test"})
-
-
-def test_mock_adapter_logs_send():
-    """MockNotificationAdapter.send must not raise for any channel."""
-    from lms_core.notifications import MockNotificationAdapter
+    finally:
+        _ct.send_fcm_notification = _orig
+def test_local_adapter_logs_send():
+    """LocalNotificationAdapter.send must not raise for any channel."""
+    from lms_core.notifications import LocalNotificationAdapter
     import uuid
     for channel in ("apns", "fcm", "pushkit"):
-        adapter = MockNotificationAdapter(channel)
+        adapter = LocalNotificationAdapter(channel)
         adapter.send(str(uuid.uuid4()), str(uuid.uuid4()), {"kind": "test_event"})
 
 
@@ -652,22 +654,26 @@ def test_version_token_is_nullable_in_grade_draft(client):
 def test_grade_submission_task_no_db_url():
     """grade_submission Celery task with no DATABASE_URL must return without crashing."""
     import asyncio
-    from unittest.mock import patch
 
     # Patch AppSettings to return no DATABASE_URL
-    with patch("lms_core.celery_tasks.AppSettings") as MockSettings:
-        mock_settings = MockSettings.return_value
-        mock_settings.DATABASE_URL = None
-        asyncio.run(
-            __import__("lms_core.celery_tasks", fromlist=["_grade_submission"])._grade_submission(
-                str(uuid.uuid4()), "auto_quiz"
+    import lms_core.celery_tasks as _ct
+    class _NullSettings:
+        DATABASE_URL = None
+    _orig_settings = _ct.AppSettings
+    _ct.AppSettings = _NullSettings
+    try:
+            asyncio.run(
+                __import__("lms_core.celery_tasks", fromlist=["_grade_submission"])._grade_submission(
+                    str(uuid.uuid4()), "auto_quiz"
+                )
             )
-        )
 
 
 
 
 
+    finally:
+        _ct.AppSettings = _orig_settings
 def test_auto_quiz_empty_student_answers():
     from lms_core.celery_tasks import _grade_auto_quiz
 
@@ -711,36 +717,32 @@ def test_fuzzy_match_multiword_no_match():
     assert not _fuzzy_match("while iteration", "for loop")
 
 
-def test_xapi_tracking_invalid_resource_id_uuid():
+def test_xapi_tracking_invalid_resource_id_uuid(client):
     """_grade_xapi_tracking must raise ValueError when resource_id is not a valid UUID."""
-    import asyncio
     from lms_core.celery_tasks import _grade_xapi_tracking
-    from unittest.mock import AsyncMock, MagicMock
-    import uuid
+    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+    suffix = uuid.uuid4().hex[:8]
+    _r(client, f"bad-uuid-t-{suffix}@x.com", "teacher")
+    _r(client, f"bad-uuid-s-{suffix}@x.com", "student")
+    t = _l(client, f"bad-uuid-t-{suffix}@x.com")
+    s = _l(client, f"bad-uuid-s-{suffix}@x.com")
+    course = client.post("/api/v1/courses", json={"name": "BU"}, headers=_b(t["access_token"])).json()
+    client.post(f"/api/v1/courses/{course['id']}/publish", headers=_b(t["access_token"]))
+    task_r = client.post("/api/v1/tasks", json={"course_id": course["id"], "type": "video", "title": "BV",
+        "submission_config": {"duration_seconds": 120, "resource_id": "not-a-uuid!"}},
+        headers=_b(t["access_token"])).json()
+    sub = client.post(f"/api/v1/tasks/{task_r['id']}/submit", headers=_b(s["access_token"]),
+        json={"task_type": "video", "content_url": "s3://b/bv.mp4"}).json()
+    sub_id = uuid.UUID(sub["submission_id"])
+
+    engine = create_async_engine(SETTINGS["DATABASE_URL"], pool_pre_ping=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _run():
-        sub_id = uuid.uuid4()
-        task_id = uuid.uuid4()
-        student_id = uuid.uuid4()
-
-        mock_submission = MagicMock()
-        mock_submission.student_id = student_id
-        mock_submission.task_id = task_id
-
-        mock_task = MagicMock()
-        mock_task.submission_config = {"duration_seconds": 120, "resource_id": "not-a-uuid!"}
-
-        call_count = [0]
-
-        class MockSession:
-            async def __aenter__(self): return self
-            async def __aexit__(self, *a): pass
-            async def get(self, model, pk):
-                call_count[0] += 1
-                return mock_submission if call_count[0] == 1 else mock_task
-
         with pytest.raises(ValueError, match="valid UUID"):
-            await _grade_xapi_tracking(MagicMock(return_value=MockSession()), sub_id)
+            await _grade_xapi_tracking(factory, sub_id)
+        await engine.dispose()
 
     asyncio.run(_run())
 

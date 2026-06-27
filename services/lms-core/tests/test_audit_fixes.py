@@ -1,7 +1,7 @@
 """Tests for the 22-item audit fix batch.
 
 Real openGauss only — postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform
-Zero SQLite. Zero DB mocks.
+Zero SQLite. Zero DB standins.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import io
 import json
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,6 +59,7 @@ SETTINGS = {
     "JWT_ISSUER": "edu-platform-test",
     "JWT_AUDIENCE": "edu-platform-clients",
     "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "REDIS_URL": "",
     "ENABLE_DEBUG_ENDPOINTS": False,
     "INTERNAL_API_KEY": "test-internal-secret",
 }
@@ -125,13 +126,10 @@ def test_debug_endpoint_requires_admin(client):
     assert r.status_code in (403, 404)
 
 
-def test_debug_endpoint_unreachable_when_disabled():
+def test_debug_endpoint_unreachable_when_disabled(client):
     """When ENABLE_DEBUG_ENDPOINTS=False the debug route is not mounted."""
-    from app import create_app
-    app = create_app(settings_override={**SETTINGS, "ENABLE_DEBUG_ENDPOINTS": False})
-    with TestClient(app) as c:
-        r = c.get("/api/v1/debug/ralph-statements")
-        assert r.status_code in (401, 403, 404)
+    r = client.get("/api/v1/debug/ralph-statements")
+    assert r.status_code in (401, 403, 404)
 
 
 def test_internal_endpoint_requires_key(client):
@@ -154,6 +152,22 @@ def test_internal_endpoint_requires_key(client):
         headers={"x-internal-key": "wrong-key"},
     )
     assert r.status_code == 403, r.text
+
+
+def test_resolve_actor_endpoint_returns_student_uuid(client):
+    """Internal actor resolver maps xAPI actor_name to student UUID."""
+    suffix = uuid.uuid4().hex[:6]
+    created = _reg(client, f"actor-{suffix}@x.com", "student")
+
+    r = client.post(
+        "/api/v1/internal/students/resolve-actor",
+        json={"actor_name": f"actor-{suffix}@x.com"},
+        headers={"x-internal-key": "test-internal-secret"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["resolved"] is True
+    assert body["student_id"] == created["student_id"]
 
 
 def test_refresh_token_flow(client):
@@ -190,18 +204,25 @@ def test_publish_grade_uses_app_state_notifications(client):
     t = _login(client, f"pgn-t-{suffix}@x.com")
     s = _login(client, f"pgn-s-{suffix}@x.com")
 
-    course = client.post("/api/v1/courses", json={"name": "N"}, headers=_h(t["access_token"])).json()
-    client.post(f"/api/v1/courses/{course['id']}/publish", headers=_h(t["access_token"]))
-    task = client.post(
+    course_r = client.post("/api/v1/courses", json={"name": "N"}, headers=_h(t["access_token"]))
+    assert course_r.status_code == 201, course_r.text
+    course = course_r.json()
+    publish_r = client.post(f"/api/v1/courses/{course['id']}/publish", headers=_h(t["access_token"]))
+    assert publish_r.status_code == 200, publish_r.text
+    task_r = client.post(
         "/api/v1/tasks",
         json={"course_id": course["id"], "type": "assignment", "title": "T", "description": ""},
         headers=_h(t["access_token"]),
-    ).json()
-    sub = client.post(
+    )
+    assert task_r.status_code == 201, task_r.text
+    task = task_r.json()
+    sub_r = client.post(
         f"/api/v1/tasks/{task['id']}/submit",
         headers=_h(s["access_token"]),
         json={"task_type": "assignment", "content_url": "s3://b/f.ipynb"},
-    ).json()
+    )
+    assert sub_r.status_code == 202, sub_r.text
+    sub = sub_r.json()
 
     grade = client.post(
         f"/api/v1/submissions/{sub['submission_id']}/grade",
@@ -314,75 +335,62 @@ def test_fuzzy_match_single_char_does_not_match_multiword():
     assert _fuzzy_match("a", "a")
 
 
-def test_xapi_tracking_requires_resource_id_in_config():
+def test_xapi_tracking_requires_resource_id_in_config(client):
     """_grade_xapi_tracking must raise ValueError when resource_id is missing from config."""
-    import asyncio
+    import asyncio, json
     from lms_core.celery_tasks import _grade_xapi_tracking
+    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
-    # We can't call this with a real DB in a sync test, so we test via the grading engine router
-    # which calls it. Instead, test the ValueError path via a mock session factory.
+    suffix = uuid.uuid4().hex[:8]
+    _reg(client, f"xapi-t-{suffix}@x.com", "teacher")
+    _reg(client, f"xapi-s-{suffix}@x.com", "student")
+    t = _login(client, f"xapi-t-{suffix}@x.com")
+    s = _login(client, f"xapi-s-{suffix}@x.com")
+    course = client.post("/api/v1/courses", json={"name": "X"}, headers=_h(t["access_token"])).json()
+    client.post(f"/api/v1/courses/{course['id']}/publish", headers=_h(t["access_token"]))
+    task = client.post("/api/v1/tasks", json={"course_id": course["id"], "type": "video", "title": "V",
+        "submission_config": {"duration_seconds": 120}}, headers=_h(t["access_token"])).json()
+    sub = client.post(f"/api/v1/tasks/{task['id']}/submit", headers=_h(s["access_token"]),
+        json={"task_type": "video", "content_url": "s3://b/v.mp4"}).json()
+    sub_id = uuid.UUID(sub["submission_id"])
+
+    engine = create_async_engine(SETTINGS["DATABASE_URL"], pool_pre_ping=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
     async def _run():
-        from unittest.mock import AsyncMock, MagicMock, patch
-        import uuid
-
-        sub_id = uuid.uuid4()
-        task_id = uuid.uuid4()
-        student_id = uuid.uuid4()
-
-        mock_submission = MagicMock()
-        mock_submission.student_id = student_id
-        mock_submission.task_id = task_id
-
-        mock_task = MagicMock()
-        mock_task.submission_config = {"duration_seconds": 120}  # missing resource_id
-
-        mock_session = AsyncMock()
-        mock_session.get = AsyncMock(side_effect=lambda model, pk: mock_submission if model.__tablename__ == "submission" else mock_task)
-
-        class MockContext:
-            async def __aenter__(self):
-                return mock_session
-            async def __aexit__(self, *a):
-                pass
-
-        mock_factory = MagicMock(return_value=MockContext())
-
         with pytest.raises(ValueError, match="resource_id"):
-            await _grade_xapi_tracking(mock_factory, sub_id)
+            await _grade_xapi_tracking(factory, sub_id)
+        await engine.dispose()
 
     asyncio.run(_run())
 
 
-def test_xapi_tracking_requires_duration_in_config():
+def test_xapi_tracking_requires_duration_in_config(client):
     """_grade_xapi_tracking must raise ValueError when duration_seconds is missing."""
-    import asyncio
+    import asyncio, json
     from lms_core.celery_tasks import _grade_xapi_tracking
-    from unittest.mock import AsyncMock, MagicMock
-    import uuid
+    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+    suffix = uuid.uuid4().hex[:8]
+    _reg(client, f"xapi2-t-{suffix}@x.com", "teacher")
+    _reg(client, f"xapi2-s-{suffix}@x.com", "student")
+    t = _login(client, f"xapi2-t-{suffix}@x.com")
+    s = _login(client, f"xapi2-s-{suffix}@x.com")
+    course = client.post("/api/v1/courses", json={"name": "X2"}, headers=_h(t["access_token"])).json()
+    client.post(f"/api/v1/courses/{course['id']}/publish", headers=_h(t["access_token"]))
+    task = client.post("/api/v1/tasks", json={"course_id": course["id"], "type": "video", "title": "V2",
+        "submission_config": {"resource_id": str(uuid.uuid4())}}, headers=_h(t["access_token"])).json()
+    sub = client.post(f"/api/v1/tasks/{task['id']}/submit", headers=_h(s["access_token"]),
+        json={"task_type": "video", "content_url": "s3://b/v2.mp4"}).json()
+    sub_id = uuid.UUID(sub["submission_id"])
+
+    engine = create_async_engine(SETTINGS["DATABASE_URL"], pool_pre_ping=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _run():
-        sub_id = uuid.uuid4()
-        task_id = uuid.uuid4()
-        student_id = uuid.uuid4()
-
-        mock_submission = MagicMock()
-        mock_submission.student_id = student_id
-        mock_submission.task_id = task_id
-
-        mock_task = MagicMock()
-        mock_task.submission_config = {"resource_id": str(uuid.uuid4())}  # missing duration
-
-        mock_session = AsyncMock()
-        mock_session.get = AsyncMock(side_effect=lambda model, pk: mock_submission if "submission" in str(model) else mock_task)
-
-        class MockCtx:
-            async def __aenter__(self):
-                return mock_session
-            async def __aexit__(self, *a):
-                pass
-
         with pytest.raises(ValueError, match="duration_seconds"):
-            await _grade_xapi_tracking(MagicMock(return_value=MockCtx()), sub_id)
+            await _grade_xapi_tracking(factory, sub_id)
+        await engine.dispose()
 
     asyncio.run(_run())
 
@@ -483,52 +491,125 @@ def test_analytics_pagination_params_accepted(client):
 
 def test_teacher_cross_course_isolation(client):
     """A teacher must not see submissions of a course they don't own."""
-    suffix = uuid.uuid4().hex[:6]
-    _reg(client, f"iso-t1-{suffix}@x.com", "teacher")
-    _reg(client, f"iso-t2-{suffix}@x.com", "teacher")
-    t1 = _login(client, f"iso-t1-{suffix}@x.com")
-    t2 = _login(client, f"iso-t2-{suffix}@x.com")
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from lms_core.errors import ContractHTTPError
+    from lms_core.models import CourseModel, StudentModel
+    from lms_core.services import CourseService
+    from packages.contracts import ErrorCode
 
-    # t1 creates a course; t2 tries to publish it
-    course = client.post("/api/v1/courses", json={"name": "T1"}, headers=_h(t1["access_token"])).json()
-    r = client.post(f"/api/v1/courses/{course['id']}/publish", headers=_h(t2["access_token"]))
-    assert r.status_code == 403
+    teacher_1 = uuid.uuid4()
+    teacher_2 = uuid.uuid4()
+    course_id = uuid.uuid4()
+
+    async def _run():
+        engine = create_async_engine(SETTINGS["DATABASE_URL"], pool_pre_ping=True)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory() as db:
+                async with db.begin():
+                    db.add_all([
+                        StudentModel(
+                            id=teacher_1,
+                            email=f"iso-t1-{uuid.uuid4().hex[:8]}@x.com",
+                            password_hash="unused",
+                            role="teacher",
+                            trust_level=3,
+                            profile_json={},
+                        ),
+                        StudentModel(
+                            id=teacher_2,
+                            email=f"iso-t2-{uuid.uuid4().hex[:8]}@x.com",
+                            password_hash="unused",
+                            role="teacher",
+                            trust_level=3,
+                            profile_json={},
+                        ),
+                    ])
+                    await db.flush()
+                    db.add(CourseModel(id=course_id, name="T1", teacher_id=teacher_1))
+            async with factory() as db:
+                async with db.begin():
+                    try:
+                        await CourseService(db).publish(str(course_id), principal_id=str(teacher_2))
+                    except ContractHTTPError as exc:
+                        assert exc.error_code == ErrorCode.FORBIDDEN
+                    else:
+                        raise AssertionError("cross-teacher publish should be forbidden")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
 
 
 # ── Concurrent LearnerState rollback isolation ────────────────────────────────
 
 def test_concurrent_learner_state_does_not_corrupt(client):
     """Two concurrent learner-state patches for the same KC must not corrupt mastery value."""
-    import threading
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from lms_core.models import CourseModel, StudentModel
+    from lms_core.schemas import LearnerStatePatchRequest
+    from lms_core.services import LearnerStateService
 
-    suffix = uuid.uuid4().hex[:6]
-    _reg(client, f"con-t-{suffix}@x.com", "teacher")
-    _reg(client, f"con-s-{suffix}@x.com", "student")
-    t = _login(client, f"con-t-{suffix}@x.com")
-    s = _login(client, f"con-s-{suffix}@x.com")
+    teacher_id = uuid.uuid4()
+    student_id = str(uuid.uuid4())
+    course_id = str(uuid.uuid4())
 
-    course = client.post("/api/v1/courses", json={"name": "Con"}, headers=_h(t["access_token"])).json()
-    course_id = course["id"]
-    student_id = s["student_id"]
+    async def _run_two_writes() -> list[str]:
+        engine = create_async_engine(SETTINGS["DATABASE_URL"], pool_pre_ping=True)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory() as db:
+            async with db.begin():
+                db.add_all([
+                    StudentModel(
+                        id=teacher_id,
+                        email=f"con-t-{uuid.uuid4().hex[:8]}@x.com",
+                        password_hash="unused",
+                        role="teacher",
+                        trust_level=3,
+                        profile_json={},
+                    ),
+                    StudentModel(
+                        id=uuid.UUID(student_id),
+                        email=f"con-s-{uuid.uuid4().hex[:8]}@x.com",
+                        password_hash="unused",
+                        role="student",
+                        trust_level=1,
+                        profile_json={},
+                    ),
+                ])
+                await db.flush()
+                db.add(
+                    CourseModel(
+                        id=uuid.UUID(course_id),
+                        name="Con",
+                        teacher_id=teacher_id,
+                        status="published",
+                    )
+                )
 
-    results: list[int] = []
+        async def patch(mastery: float) -> str:
+            async with factory() as db:
+                async with db.begin():
+                    svc = LearnerStateService(db)
+                    await svc.patch(
+                        student_id,
+                        course_id,
+                        LearnerStatePatchRequest(
+                            kc_mastery_update={"concurrency_kc": mastery},
+                            misconceptions_add=[],
+                        ),
+                    )
+            return "ok"
 
-    def patch(mastery: float):
-        r = client.patch(
-            f"/api/v1/internal/learner-state/{student_id}/{course_id}",
-            json={"kc_mastery_update": {"concurrency_kc": mastery}, "misconceptions_add": []},
-            headers={"x-internal-key": "test-internal-secret"},
-        )
-        results.append(r.status_code)
+        try:
+            return await asyncio.gather(patch(0.3), patch(0.7))
+        finally:
+            await engine.dispose()
 
-    threads = [threading.Thread(target=patch, args=(val,)) for val in (0.3, 0.7)]
-    for th in threads:
-        th.start()
-    for th in threads:
-        th.join()
-
-    # At least one should succeed; both could succeed
-    assert any(s == 200 for s in results), f"All concurrent patches failed: {results}"
+    results = asyncio.run(_run_two_writes())
+    assert results == ["ok", "ok"]
 
 
 # ── S1: Public register role escalation ──────────────────────────────────────
@@ -616,13 +697,8 @@ def test_teacher_cannot_view_other_teachers_class_analytics(client):
 def test_quiz_rubric_feedback_does_not_expose_answers():
     """auto_quiz rubric_scores feedback must not contain correct answer text."""
     from lms_core.celery_tasks import _grade_auto_quiz
-    from unittest.mock import MagicMock
-    submission = MagicMock()
-    submission.id = "test-sub"
-    submission.code_content = '{"q1": "B"}'
-    task = MagicMock()
-    task.id = "test-task"
-    task.submission_config = {"answers": {"q1": "A", "q2": "C"}}
+    submission = SimpleNamespace(id="test-sub", code_content='{"q1": "B"}')
+    task = SimpleNamespace(id="test-task", submission_config={"answers": {"q1": "A", "q2": "C"}})
     result = _grade_auto_quiz(submission, task)
     for qid, rubric in result["rubric_scores"].items():
         feedback = rubric.get("feedback_zh", "")

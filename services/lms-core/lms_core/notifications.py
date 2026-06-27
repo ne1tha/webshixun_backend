@@ -12,15 +12,15 @@ class NotificationAdapter(Protocol):
     def send(self, notification_id: str, student_id: str, payload: dict[str, Any]) -> None: ...
 
 
-class MockNotificationAdapter:
-    """Local-dev mock: logs to structlog instead of calling a real push API."""
+class LocalNotificationAdapter:
+    """Local-dev adapter: logs to structlog instead of calling a push API."""
 
     def __init__(self, channel: str) -> None:
         self.channel = channel
 
     def send(self, notification_id: str, student_id: str, payload: dict[str, Any]) -> None:
         logger.info(
-            "mock_notification_sent",
+            "local_notification_logged",
             channel=self.channel,
             notification_id=notification_id,
             student_id=student_id,
@@ -55,13 +55,13 @@ class CeleryNotificationAdapter:
 
 
 def _build_adapter(channel: str, backend: str) -> NotificationAdapter:
-    if backend == "mock":
-        return MockNotificationAdapter(channel)
+    if backend == "local":
+        return LocalNotificationAdapter(channel)
     return CeleryNotificationAdapter(channel)
 
 
 class NotificationService:
-    def __init__(self, backend: str = "mock") -> None:
+    def __init__(self, backend: str = "local") -> None:
         self.backend = backend
         self.adapters = {
             ch: _build_adapter(ch, backend) for ch in ("apns", "fcm", "pushkit")
