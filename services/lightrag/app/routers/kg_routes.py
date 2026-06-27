@@ -452,7 +452,7 @@ async def contribute_node(
                 await session.run(
                     """
                     MATCH (a) WHERE a.name = $src AND a.course_id = $cid
-                    MATCH (b) WHERE b.id = $tgt AND b.course_id = $cid
+                    MATCH (b) WHERE b.name = $tgt AND b.course_id = $cid
                     MERGE (a)-[r:PREREQUISITE_OF]->(b)
                     ON CREATE SET r.description = "contributed", r.created_at = timestamp()
                     """,

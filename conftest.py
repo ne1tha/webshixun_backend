@@ -142,10 +142,9 @@ def pytest_configure(config):
             os.environ.setdefault(k, v)
     # Cross-name aliases: sprint0 uses LLM_API_KEY, services expect ALIYUN_API_KEY
     os.environ.setdefault("ALIYUN_API_KEY", os.environ.get("LLM_API_KEY", ""))
-    # Kvrocks not host-mapped; point Redis to the available instance on 6379
-    os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
-    os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    os.environ.setdefault("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
+    os.environ.setdefault("REDIS_URL", "redis://localhost:16379/0")
+    os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:16379/0")
+    os.environ.setdefault("CELERY_RESULT_BACKEND", "redis://localhost:16379/1")
     try:
         from sqlalchemy.dialects.postgresql.base import PGDialect
 
