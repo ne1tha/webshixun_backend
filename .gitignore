@@ -132,3 +132,5 @@ htmlcov/
 .ruff_cache/
 
 downloads/
+
+.claude/

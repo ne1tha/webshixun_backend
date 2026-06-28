@@ -1,51 +1,39 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import useAuthStore from './auth/authStore';
+import LoginPage from './pages/LoginPage';
+import DashboardPage from './pages/DashboardPage';
+import CoursesPage from './pages/CoursesPage';
+import TaskDetailPage from './pages/TaskDetailPage';
+import CommunityPage from './pages/CommunityPage';
+import KnowledgeGraphPage from './pages/KnowledgeGraphPage';
+import AiTutorPage from './pages/AiTutorPage';
+import CommandPalette from './components/CommandPalette';
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
-  return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
-  );
+function AuthGuard({ children }: { children: React.ReactNode }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
-export default App;
+export default function App() {
+  const init = useAuthStore((s) => s._init);
+
+  useEffect(() => { init(); }, [init]);
+
+  return (
+    <BrowserRouter>
+      <CommandPalette />
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/dashboard" element={<AuthGuard><DashboardPage /></AuthGuard>} />
+        <Route path="/courses" element={<AuthGuard><CoursesPage /></AuthGuard>} />
+        <Route path="/tasks/:id" element={<AuthGuard><TaskDetailPage /></AuthGuard>} />
+        <Route path="/community" element={<AuthGuard><CommunityPage /></AuthGuard>} />
+        <Route path="/knowledge-graph" element={<AuthGuard><KnowledgeGraphPage /></AuthGuard>} />
+        <Route path="/ai-tutor" element={<AuthGuard><AiTutorPage /></AuthGuard>} />
+        <Route path="*" element={<div className="p-8 text-center">404 — 页面不存在</div>} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
