@@ -19,14 +19,17 @@ from .database import create_engine, create_session_factory
 from .errors import install_error_handlers
 from .notifications import NotificationService
 from .routers import (
+    admin_mgmt_router,
     analytics_router,
     auth_router,
     batch_import_router,
     course_router,
     debug_router,
+    exam_router,
     grade_router,
     health_router,
     internal_router,
+    profile_router,
     review_router,
     task_router,
     video_router,
@@ -93,6 +96,9 @@ def create_app(
     app.include_router(analytics_router, prefix="/api/v1")
     app.include_router(review_router, prefix="/api/v1")
     app.include_router(grade_router, prefix="/api/v1")
+    app.include_router(profile_router, prefix="/api/v1")
+    app.include_router(admin_mgmt_router, prefix="/api/v1")
+    app.include_router(exam_router, prefix="/api/v1")
 
     for prefix in ("/internal", "/api/v1/internal"):
         app.include_router(internal_router, prefix=prefix)

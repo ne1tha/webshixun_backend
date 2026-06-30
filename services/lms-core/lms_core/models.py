@@ -23,6 +23,30 @@ class StudentModel(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="student")
     profile_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Auth infrastructure fields
+    name: Mapped[str | None] = mapped_column(String(100), nullable=True, default=None)
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_verification_token: Mapped[str | None] = mapped_column(String(6), nullable=True, default=None)
+    email_verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_verification_rate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    email_verification_rate_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_reset_token: Mapped[str | None] = mapped_column(String(6), nullable=True, default=None)
+    password_reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_reset_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    password_reset_rate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    password_reset_rate_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    account_status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_reason: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    backup_codes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    new_email_pending: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    new_email_verification_token: Mapped[str | None] = mapped_column(String(6), nullable=True, default=None)
+    new_email_verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class CourseModel(Base):
@@ -188,6 +212,9 @@ class RefreshTokenModel(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    device_info: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True, default=None)
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class GradeRecordModel(Base):
@@ -362,4 +389,110 @@ class NodeProposalVoteModel(Base):
     voter_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("student.id", ondelete="RESTRICT"), nullable=False)
     is_upvote: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     voted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ── Auth infrastructure tables ──────────────────────────────────────────────
+
+class AdminAuditLogModel(Base):
+    __tablename__ = "admin_audit_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    admin_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("student.id", ondelete="RESTRICT"), nullable=False)
+    target_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    action: Mapped[str] = mapped_column(String(50), nullable=False)
+    detail: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NotificationPreferenceModel(Base):
+    __tablename__ = "notification_preference"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    student_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("student.id", ondelete="CASCADE"), nullable=False, unique=True)
+    email_grade: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_deadline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_review_result: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_announcement: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_app_grade: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_app_deadline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_app_review_result: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_app_announcement: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    quiet_hours_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    quiet_start: Mapped[str] = mapped_column(String(5), nullable=False, default="22:00")
+    quiet_end: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
+    email_digest_freq: Mapped[str] = mapped_column(String(20), nullable=False, default="realtime")
+
+
+class DataExportTaskModel(Base):
+    __tablename__ = "data_export_task"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    student_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("student.id", ondelete="CASCADE"), nullable=False)
+    scope: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    format: Mapped[str] = mapped_column(String(10), nullable=False)
+    time_range_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    time_range_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    file_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    file_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_msg: Mapped[str | None] = mapped_column(Text, nullable=True)
+    celery_task_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ── Exam layer models (E4 exam-assessment-flow) ──────────────────────────────
+
+class ExamSessionModel(Base):
+    """One exam attempt by one student for one task (exam type)."""
+
+    __tablename__ = "exam_session"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("task.id", ondelete="CASCADE"), nullable=False)
+    student_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("student.id", ondelete="CASCADE"), nullable=False)
+    # Snapshot of all question metadata at session creation time.
+    # Each item: {question_id, type, content, kc_id, difficulty_b, bloom_level, max_score}
+    questions_snapshot: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # Aggregated answers map keyed by question_id
+    answers: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    force_submitted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExamAnswerModel(Base):
+    """One code submission for one question within an exam session."""
+
+    __tablename__ = "exam_answer"
+    __table_args__ = (UniqueConstraint("session_id", "question_id", name="uq_exam_answer_session_question"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("exam_session.id", ondelete="CASCADE"), nullable=False)
+    question_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # Token returned by Execution Runner for async callback correlation
+    execution_token: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
+    source_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_correct: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    points_earned: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
+    max_score: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
+    test_results: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExamReflectionModel(Base):
+    """Post-exam structured reflection submitted by the student."""
+
+    __tablename__ = "exam_reflection"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("exam_session.id", ondelete="CASCADE"), nullable=False, unique=True)
+    q1_hardest: Mapped[str | None] = mapped_column(Text, nullable=True)
+    q2_strategy: Mapped[str | None] = mapped_column(Text, nullable=True)
+    q3_resources_needed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

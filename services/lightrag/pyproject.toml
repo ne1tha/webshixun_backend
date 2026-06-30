@@ -25,6 +25,7 @@ dependencies = [
     "celery>=5.4",
     "neo4j>=5.20",
     "respx>=0.21",
+    "esdk-obs-python>=3.23",
 ]
 
 [project.optional-dependencies]

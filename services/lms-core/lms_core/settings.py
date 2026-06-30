@@ -31,6 +31,8 @@ class AppSettings(BaseSettings):
     FCM_ENDPOINT: str = ""
     PUSHKIT_ENDPOINT: str = ""
     EXECUTION_RUNNER_ENDPOINT: str = ""
+    EXECUTION_RUNNER_URL: str = "http://execution-runner:2358"
+    LMS_INTERNAL_SELF_URL: str = "http://lms-core:8000"
     AI_SERVICE_ENDPOINT: str = ""
     LLM_GRADING_MODEL: str = "claude-sonnet-4-6"
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import structlog
@@ -426,6 +426,7 @@ class TaskService:
                     "submitted_at": isoformat(s.created_at),
                     "status": s.status,
                     "ai_score": float(s.ai_score) if s.ai_score is not None else None,
+                    "content_url": s.content_path,
                 }
                 for s in items
             ]
@@ -951,9 +952,186 @@ class AnalyticsService:
             {"kc_name": kc_name, "mastery_by_student": mastery_map}
             for kc_name, mastery_map in sorted(kc_students.items())
         ]
+
+        # last_week_score_distribution: scores from submissions 7-14 days ago
+        now = datetime.now(timezone.utc)
+        week_start = now - timedelta(days=14)
+        week_end = now - timedelta(days=7)
+        last_week_result = await self.db.execute(
+            select(SubmissionModel)
+            .join(TaskModel, SubmissionModel.task_id == TaskModel.id)
+            .where(
+                TaskModel.course_id == cid,
+                SubmissionModel.created_at >= week_start,
+                SubmissionModel.created_at < week_end,
+            )
+        )
+        last_week_subs = list(last_week_result.scalars().all())
+        last_week_by_student: dict[str, list[SubmissionModel]] = {}
+        for s in last_week_subs:
+            last_week_by_student.setdefault(str(s.student_id), []).append(s)
+        last_week_scores: list[float] = []
+        for sid, subs in last_week_by_student.items():
+            graded = [s for s in subs if s.ai_score is not None]
+            if graded:
+                last_week_scores.append(
+                    round(sum(float(s.ai_score) for s in graded) / len(graded), 2)
+                )
+        if last_week_scores:
+            last_week_distribution = [
+                {"bucket": "0-59", "count": sum(1 for s in last_week_scores if s < 60)},
+                {"bucket": "60-79", "count": sum(1 for s in last_week_scores if 60 <= s < 80)},
+                {"bucket": "80-100", "count": sum(1 for s in last_week_scores if s >= 80)},
+            ]
+        else:
+            last_week_distribution = []
+
         return {
             "average_score": average_score,
             "score_distribution": distribution,
+            "last_week_score_distribution": last_week_distribution,
             "at_risk_students": at_risk_students,
             "kc_heatmap": kc_heatmap,
         }
+
+    async def fogg_trigger(
+        self,
+        student_id: str,
+        course_id: str,
+        current_task_id: str | None,
+    ) -> dict[str, object]:
+        """Fogg B=MAP motivation trigger analysis for a student in a course."""
+        sid = uuid.UUID(student_id)
+        cid = uuid.UUID(course_id)
+
+        # 1. Compute ability_level from KC mastery for this student+course
+        ls_result = await self.db.execute(
+            select(LearnerStateModel.mastery_prob)
+            .join(KnowledgeConceptModel, LearnerStateModel.kc_id == KnowledgeConceptModel.id)
+            .where(
+                LearnerStateModel.student_id == sid,
+                KnowledgeConceptModel.course_id == cid,
+            )
+        )
+        mastery_values = [float(row[0]) for row in ls_result.all()]
+        avg_mastery = sum(mastery_values) / len(mastery_values) if mastery_values else 0.0
+        if avg_mastery < 0.4:
+            ability_level = "low"
+        elif avg_mastery <= 0.7:
+            ability_level = "medium"
+        else:
+            ability_level = "high"
+
+        # 2. Compute motivation signal: submissions in last 7 days
+        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        recent_result = await self.db.execute(
+            select(func.count())
+            .select_from(SubmissionModel)
+            .join(TaskModel, SubmissionModel.task_id == TaskModel.id)
+            .where(
+                SubmissionModel.student_id == sid,
+                TaskModel.course_id == cid,
+                SubmissionModel.created_at >= cutoff,
+            )
+        )
+        recent_count = recent_result.scalar() or 0
+        motivation_signal = "high" if recent_count >= 3 else "low"
+
+        # 3. Map ability×motivation to fogg_recommendation
+        if ability_level == "low" and motivation_signal == "low":
+            action = "simplify_task"
+            message: str | None = "这道题有难度，先试试基础版本"
+        elif ability_level == "low" and motivation_signal == "high":
+            action = "positive_reinforcement"
+            message = "你最近很活跃！坚持下去"
+        elif ability_level in ("medium", "high") and motivation_signal == "low":
+            action = "community_prompt"
+            message = "试试在讨论区分享你的思路？"
+        else:
+            action = "continue"
+            message = None
+
+        return {
+            "student_id": student_id,
+            "course_id": course_id,
+            "current_task_id": current_task_id,
+            "ability_level": ability_level,
+            "avg_mastery": round(avg_mastery, 4),
+            "motivation_signal": motivation_signal,
+            "recent_submission_count": recent_count,
+            "fogg_recommendation": {
+                "action": action,
+                "message": message,
+            },
+        }
+
+    async def kc_at_risk(self, kc_id: str, course_id: str) -> dict[str, object]:
+        """Return students with mastery_prob < 0.4 for a given KC, with risk level."""
+        kid = uuid.UUID(kc_id)
+        cid = uuid.UUID(course_id)
+
+        # Verify the KC exists and belongs to the course
+        kc_row = await self.db.execute(
+            select(KnowledgeConceptModel).where(
+                KnowledgeConceptModel.id == kid,
+                KnowledgeConceptModel.course_id == cid,
+            )
+        )
+        kc = kc_row.scalar_one_or_none()
+        if kc is None:
+            raise ContractHTTPError(ErrorCode.NOT_FOUND, f"KC {kc_id} not found in course {course_id}")
+
+        # 1. Find students with mastery_prob < 0.4 for this KC
+        at_risk_result = await self.db.execute(
+            select(LearnerStateModel.student_id, LearnerStateModel.mastery_prob)
+            .where(
+                LearnerStateModel.kc_id == kid,
+                LearnerStateModel.mastery_prob < 0.4,
+            )
+        )
+        at_risk_rows = at_risk_result.all()
+
+        if not at_risk_rows:
+            return {"kc_id": kc_id, "kc_name": kc.name, "students": []}
+
+        at_risk_student_ids = [row[0] for row in at_risk_rows]
+        mastery_by_student = {str(row[0]): float(row[1]) for row in at_risk_rows}
+
+        # 2. Compute completion_rate per student (submitted tasks / total tasks)
+        task_count_result = await self.db.execute(
+            select(func.count()).select_from(TaskModel).where(TaskModel.course_id == cid)
+        )
+        task_count = task_count_result.scalar() or 1
+
+        sub_count_result = await self.db.execute(
+            select(SubmissionModel.student_id, func.count().label("cnt"))
+            .join(TaskModel, SubmissionModel.task_id == TaskModel.id)
+            .where(
+                TaskModel.course_id == cid,
+                SubmissionModel.student_id.in_(at_risk_student_ids),
+            )
+            .group_by(SubmissionModel.student_id)
+        )
+        sub_counts = {str(row[0]): int(row[1]) for row in sub_count_result.all()}
+
+        # 3. Build result list with risk_level
+        students = []
+        for sid in at_risk_student_ids:
+            sid_str = str(sid)
+            mastery = mastery_by_student[sid_str]
+            completion_rate = round(sub_counts.get(sid_str, 0) / task_count, 4)
+            if mastery < 0.3 and completion_rate < 0.5:
+                risk_level = "high"
+            else:
+                risk_level = "medium"
+            students.append({
+                "student_id": sid_str,
+                "mastery_prob": round(mastery, 4),
+                "completion_rate": completion_rate,
+                "risk_level": risk_level,
+            })
+
+        # Sort by mastery_prob ascending (worst first)
+        students.sort(key=lambda x: x["mastery_prob"])
+
+        return {"kc_id": kc_id, "kc_name": kc.name, "students": students}

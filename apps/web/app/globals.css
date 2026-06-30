@@ -1,15 +1,40 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@theme {
+  /* Brand — warm orange seed #D97000 */
+  --color-brand-50: #FFF7ED;
+  --color-brand-100: #FFEDD5;
+  --color-brand-200: #FED7AA;
+  --color-brand-300: #FDBA74;
+  --color-brand-400: #FB923C;
+  --color-brand-500: #F97316;
+  --color-brand-600: #EA580C;
+  --color-brand-700: #D97000;
+  --color-brand-800: #9A3412;
+  --color-brand-900: #7C2D12;
+  --color-brand-950: #431407;
 
-@theme inline {
+  /* Mastery 4-color grid: grey=unattempted, yellow=practicing, blue=proficient, green=mastered */
+  --color-mastery-unattempted: #e5e7eb;
+  --color-mastery-practicing: #fde68a;
+  --color-mastery-proficient: #93c5fd;
+  --color-mastery-mastered: #16a34a;
+
+  /* Shape — anti-AI-slop: no 16px radius */
+  --radius: 4px;
+
+  /* Shadow — minimal, no glass */
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,8 +44,39 @@
   }
 }
 
+/* Global reduced-motion override */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans, Arial, Helvetica, sans-serif);
 }
+
+/* ── Dark mode class-based (ThemeToggle + Zustand themeStore) ─────────────── */
+/* The .dark class is toggled on document.documentElement by themeStore.      */
+/* Tailwind dark: variants handle per-component overrides; these rules cover  */
+/* the global surface and color-scheme hint for browser chrome (scrollbars,   */
+/* form controls, etc.).                                                       */
+.dark {
+  color-scheme: dark;
+}
+
+.dark body {
+  background: #1a1a1a;
+  color: #e5e5e5;
+}
+
+/* Knowledge graph — recommended node pulse ring */
+@keyframes kg-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.25); opacity: 0.3; }
+}
+

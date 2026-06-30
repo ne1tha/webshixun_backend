@@ -24,6 +24,7 @@ from ..schemas import (
 )
 from ..security import CurrentPrincipal, require_roles
 from ..services import AnalyticsService, LearnerStateService, TaskService
+from ..models import KnowledgeConceptModel, KnowledgePrerequisiteModel, LearnerStateModel
 from ..settings import AppSettings
 
 
@@ -233,6 +234,143 @@ async def patch_learner_state(
     return await service.patch(student_id, course_id, request)
 
 
+
+# IRT difficulty_level → initial b-value mapping (Rasch 1PL, per adaptive-difficulty-flow.md §4)
+_DIFFICULTY_B: dict[str, float] = {
+    "easy": -1.0,
+    "medium": 0.0,
+    "hard": 1.0,
+    "expert": 2.0,
+}
+
+_FLOW_ZONE_LOW = 0.40
+_FLOW_ZONE_HIGH = 0.70
+_ADAPTIVE_B_STEP = 0.3
+
+
+class AdaptiveNextDifficultyResponse(BaseModel):
+    recommendation: str  # continue | skip | reinforce | revisit | challenge
+    target_difficulty_b: float
+    success_rate_recent: float
+    flow_status: str  # in_zone | too_easy | too_hard
+
+
+@analytics_router.get(
+    "/adaptive/next-difficulty/{student_id}",
+    response_model=AdaptiveNextDifficultyResponse,
+    summary="心流自适应难度建议",
+)
+async def get_adaptive_next_difficulty(
+    student_id: str,
+    principal: CurrentPrincipal,
+    db=Depends(get_db_session),
+    kc_id: str = Query(..., description="Knowledge concept UUID"),
+    recent_window: int = Query(default=10, ge=1, le=50),
+) -> AdaptiveNextDifficultyResponse:
+    """Return adaptive difficulty recommendation for a student/KC pair.
+
+    Logic (per C2.6 adaptive-difficulty-flow.md §3):
+    - success_rate derived from reps/lapses (reps>0) or mastery_prob (cold-start).
+    - flow_status: too_easy >0.70, too_hard <0.40, in_zone otherwise.
+    - Calibrating (reps < recent_window): treat mastery_prob as success rate proxy.
+    - BOLA: students can only query themselves.
+    """
+    if principal.role == "student" and student_id != principal.student_id:
+        raise ContractHTTPError(ErrorCode.FORBIDDEN, "学生只能查询自己的自适应难度状态")
+
+    sid = uuid.UUID(student_id)
+    kc_uuid = uuid.UUID(kc_id)
+
+    # Fetch learner_state and KC in one query
+    result = await db.execute(
+        select(LearnerStateModel, KnowledgeConceptModel)
+        .join(KnowledgeConceptModel, LearnerStateModel.kc_id == KnowledgeConceptModel.id)
+        .where(
+            LearnerStateModel.student_id == sid,
+            LearnerStateModel.kc_id == kc_uuid,
+        )
+        .limit(1)
+    )
+    row = result.first()
+
+    # No learner state: cold-start fallback — medium difficulty, calibrating
+    if row is None:
+        return AdaptiveNextDifficultyResponse(
+            recommendation="continue",
+            target_difficulty_b=_DIFFICULTY_B["medium"],
+            success_rate_recent=0.5,
+            flow_status="in_zone",
+        )
+
+    ls, kc = row
+    reps = int(ls.reps) if ls.reps is not None else 0
+    lapses = int(ls.lapses) if ls.lapses is not None else 0
+    mastery = float(ls.mastery_prob) if ls.mastery_prob is not None else 0.0
+    diff_level = (kc.difficulty_level or "medium").lower()
+
+    # Compute success rate:
+    # When reps >= recent_window: use (reps - lapses) / reps as empirical success rate.
+    # When reps < recent_window (calibrating): use mastery_prob as proxy.
+    if reps >= recent_window:
+        success_rate = max(0.0, min(1.0, (reps - lapses) / reps))
+    else:
+        success_rate = mastery
+
+    current_b = _DIFFICULTY_B.get(diff_level, 0.0)
+
+    # Peak guard: expert KC already at mastery — don't push further
+    if diff_level == "expert" and mastery > 0.9:
+        return AdaptiveNextDifficultyResponse(
+            recommendation="continue",
+            target_difficulty_b=current_b,
+            success_rate_recent=round(success_rate, 4),
+            flow_status="in_zone",
+        )
+
+    # Determine flow_status and recommendation
+    if success_rate > _FLOW_ZONE_HIGH:
+        flow_status = "too_easy"
+        if mastery > 0.85:
+            recommendation = "skip"
+            target_b = current_b  # no b change — skip KC entirely
+        else:
+            recommendation = "challenge"
+            target_b = round(current_b + _ADAPTIVE_B_STEP, 2)
+    elif success_rate < _FLOW_ZONE_LOW:
+        flow_status = "too_hard"
+        # Check for prerequisite KCs with low mastery → revisit
+        prereq_result = await db.execute(
+            select(LearnerStateModel)
+            .join(
+                KnowledgePrerequisiteModel,
+                LearnerStateModel.kc_id == KnowledgePrerequisiteModel.prerequisite_id,
+            )
+            .where(
+                KnowledgePrerequisiteModel.concept_id == kc_uuid,
+                LearnerStateModel.student_id == sid,
+                LearnerStateModel.mastery_prob < 0.6,
+            )
+            .limit(1)
+        )
+        has_weak_prereq = prereq_result.first() is not None
+        if has_weak_prereq:
+            recommendation = "revisit"
+        else:
+            recommendation = "reinforce"
+        target_b = round(current_b - _ADAPTIVE_B_STEP, 2)
+    else:
+        flow_status = "in_zone"
+        recommendation = "continue"
+        target_b = current_b
+
+    return AdaptiveNextDifficultyResponse(
+        recommendation=recommendation,
+        target_difficulty_b=target_b,
+        success_rate_recent=round(success_rate, 4),
+        flow_status=flow_status,
+    )
+
+
 @analytics_router.get("/analytics/student/{student_id}")
 async def get_student_analytics(
     student_id: str,
@@ -423,6 +561,31 @@ async def submit_review_result(
         new_stability=new_stability,
         new_difficulty=new_difficulty,
     )
+
+
+@analytics_router.get("/analytics/kc/{kc_id}/at-risk")
+async def get_kc_at_risk_students(
+    kc_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+    service: Annotated[AnalyticsService, Depends(get_analytics_service)],
+    course_id: str = Query(..., description="Course UUID"),
+) -> dict[str, object]:
+    """Return students with low mastery for a given KC. Teacher/admin only."""
+    return await service.kc_at_risk(kc_id, course_id)
+
+
+@analytics_router.get("/motivation/fogg-trigger/{student_id}")
+async def get_fogg_trigger(
+    student_id: str,
+    principal: CurrentPrincipal,
+    service: Annotated[AnalyticsService, Depends(get_analytics_service)],
+    course_id: str = Query(..., description="Course UUID"),
+    current_task_id: str | None = Query(default=None, description="Current task UUID (optional)"),
+) -> dict[str, object]:
+    """Fogg B=MAP motivation trigger analysis. Students can only query themselves."""
+    if principal.role == "student" and student_id != principal.student_id:
+        raise ContractHTTPError(ErrorCode.FORBIDDEN, "学生只能查询自己的动机状态")
+    return await service.fogg_trigger(student_id, course_id, current_task_id)
 
 
 def _fsrs_retrievability(stability: float | None, last_review_at, now) -> float:

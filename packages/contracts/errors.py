@@ -30,6 +30,7 @@ class ErrorCode(StrEnum):
     SESSION_EXPIRED = "SESSION_EXPIRED"
     PAUSE_TIMEOUT = "PAUSE_TIMEOUT"
     CONTEXT_LOST = "CONTEXT_LOST"
+    ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
 
 
 ERROR_HTTP_STATUS: dict[ErrorCode, int] = {
@@ -58,6 +59,7 @@ ERROR_HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.SESSION_EXPIRED: 401,
     ErrorCode.PAUSE_TIMEOUT: 408,
     ErrorCode.CONTEXT_LOST: 409,
+    ErrorCode.ACCOUNT_LOCKED: 423,
 }
 
 

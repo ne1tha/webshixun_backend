@@ -1,15 +1,24 @@
 """KG (knowledge graph) endpoints.
 
 Routes:
-  POST /api/v1/kg/upload-material
-  GET  /api/v1/kg/status/{track_id}
+  POST /api/v1/kg/materials              — upload course material (replaces /upload-material)
+  POST /api/v1/kg/upload-material        — legacy alias (kept for backward compat)
+  GET  /api/v1/kg/materials              — list materials for a course with processing status
+  GET  /api/v1/kg/materials/{material_id}/kcs — knowledge concepts extracted from a material
+  DELETE /api/v1/kg/materials/{material_id}   — delete material + cascade KCs
+  GET  /api/v1/kg/status/{track_id}      — poll legacy track_id status (Redis)
   GET  /api/v1/kg/graph
   GET  /api/v1/kg/learner-map/{student_id}
+
+Supported file formats: .pdf .docx .pptx .md .txt .py .ipynb
+Single-file limit: 50 MB
+Batch limit: 10 files per request (batch endpoint not yet implemented — use sequential calls)
 """
 from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 import structlog
@@ -32,6 +41,7 @@ from ..config import Settings, get_settings
 from ..kg_pipeline import get_kg_pipeline
 from ..rag_engine import get_rag_engine
 from ..security import CurrentPrincipal, Principal, require_jwt, require_roles
+from ..utils.obs_client import OBSClientError, get_obs_client
 
 log = structlog.get_logger(__name__)
 
@@ -39,6 +49,25 @@ router = APIRouter(prefix="/api/v1/kg", tags=["knowledge-graph"])
 
 _db_engine = None
 _db_sessions: async_sessionmaker | None = None
+
+# ── Allowed file formats ───────────────────────────────────────────────────────
+_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
+    {"pdf", "docx", "pptx", "md", "txt", "py", "ipynb"}
+)
+_ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset({
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "text/x-python",
+    "text/x-python-script",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/json",        # .ipynb is JSON
+    "application/octet-stream",  # browsers often set this for .py/.ipynb
+    "application/x-ipynb+json",
+})
+_MAX_FILE_BYTES: int = 50 * 1024 * 1024  # 50 MB (task spec)
+_LEGACY_MAX_FILE_BYTES: int = 100 * 1024 * 1024  # 100 MB kept for old endpoint
 
 
 # ── Dependency stubs — overridden at app init via app.dependency_overrides ────
@@ -61,13 +90,94 @@ def _get_db_sessions(settings: Settings) -> async_sessionmaker:
     return _db_sessions
 
 
+async def _ensure_material_table(settings: Settings) -> None:
+    """Create course_material table if it does not exist.
+
+    Called lazily from endpoints that need it.  DDL is idempotent.
+    openGauss supports standard CREATE TABLE IF NOT EXISTS.
+    """
+    session_factory = _get_db_sessions(settings)
+    async with session_factory() as db:
+        await db.execute(text("""
+            CREATE TABLE IF NOT EXISTS course_material (
+                id          UUID        PRIMARY KEY,
+                course_id   UUID        NOT NULL,
+                track_id    VARCHAR(64) NOT NULL,
+                filename    VARCHAR(512) NOT NULL,
+                obs_key     VARCHAR(1024),
+                file_size   BIGINT      NOT NULL DEFAULT 0,
+                source_type VARCHAR(30) NOT NULL DEFAULT 'teacher',
+                trust_level INTEGER     NOT NULL DEFAULT 3,
+                proc_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                error_message TEXT,
+                uploaded_by VARCHAR(128) NOT NULL,
+                created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+        await db.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_course_material_course "
+            "ON course_material (course_id)"
+        ))
+        await db.commit()
+        log.debug("course_material.table_ensured")
+
+
 # ── Response models ───────────────────────────────────────────────────────────
 
 class UploadMaterialResponse(BaseModel):
     track_id: str
+    material_id: str | None = None  # None on legacy endpoint; set on /materials
     status: str = "queued"
     message: str = "Material processing started"
     estimated_nodes: int = -1  # -1 = unknown until pipeline completes
+
+
+class MaterialStatus(BaseModel):
+    """Processing status for a course material record."""
+    material_id: str
+    course_id: str
+    filename: str
+    file_size: int
+    source_type: str
+    trust_level: int
+    proc_status: Literal["pending", "processing", "completed", "failed"]
+    error_message: str | None = None
+    uploaded_by: str
+    created_at: str
+    updated_at: str
+    track_id: str
+
+
+class MaterialListResponse(BaseModel):
+    items: list[MaterialStatus]
+    total: int
+    course_id: str
+
+
+class KCItem(BaseModel):
+    """A knowledge concept extracted from a material (from TuGraph)."""
+    name: str
+    entity_type: Literal["KnowledgeConcept", "CodeExample", "ErrorType"]
+    description: str | None = None
+    bloom_level: str | None = None
+    trust_level: int | None = None
+
+
+class MaterialKCsResponse(BaseModel):
+    material_id: str
+    course_id: str
+    filename: str
+    total: int
+    kcs: list[KCItem]
+
+
+class FileValidationError(BaseModel):
+    file_name: str
+    reason: str
+    allowed_formats: list[str] = Field(
+        default_factory=lambda: sorted(_ALLOWED_EXTENSIONS)
+    )
 
 
 class TrackStatusResponse(BaseModel):
@@ -141,11 +251,513 @@ class LearnerMapResponse(BaseModel):
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
+def _validate_file_extension(filename: str) -> str | None:
+    """Return the lowercase extension, or raise HTTPException 422 if not allowed."""
+    if not filename:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=FileValidationError(
+                file_name=filename,
+                reason="filename is empty",
+            ).model_dump(),
+        )
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in _ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=FileValidationError(
+                file_name=filename,
+                reason=f"format '.{ext}' is not supported" if ext else "no file extension",
+            ).model_dump(),
+        )
+    return ext
+
+
+async def _read_file_with_limit(file: UploadFile, max_bytes: int) -> bytes:
+    """Stream-read UploadFile, raising HTTP 413 if max_bytes exceeded."""
+    _CHUNK = 1024 * 1024  # 1 MB
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_CHUNK)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=FileValidationError(
+                    file_name=file.filename or "",
+                    reason=f"file exceeds {max_bytes // (1024 * 1024)} MB limit",
+                ).model_dump(),
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _bg_run_pipeline_and_update_db(
+    *,
+    pipeline,
+    file_bytes: bytes,
+    filename: str,
+    course_id: str,
+    trust_level: int,
+    source_type: str,
+    chunking_strategy: str,
+    track_id: str,
+    material_id: str,
+    settings: Settings,
+) -> None:
+    """Background task: run KG pipeline then sync proc_status to course_material."""
+    pipeline_source = "teacher" if source_type == "teacher" else "student"
+    try:
+        await pipeline.run(
+            file_bytes=file_bytes,
+            filename=filename,
+            course_id=course_id,
+            trust_level=trust_level,
+            source_type=pipeline_source,
+            chunking_strategy=chunking_strategy,
+            track_id=track_id,
+        )
+        # Determine final status from Redis
+        try:
+            import json as _json
+            from redis.asyncio import Redis
+            redis_url = settings.REDIS_URL
+            redis = Redis.from_url(redis_url, decode_responses=True)
+            raw = await redis.get(f"kg:track:{track_id}")
+            await redis.aclose()
+            data = _json.loads(raw) if raw else {}
+            final_status = data.get("status", "completed")
+            mapped = {
+                "completed": "completed", "processed": "completed",
+                "failed": "failed", "error": "failed",
+            }.get(final_status, "completed")
+            error_msg = data.get("error_msg")
+        except Exception:
+            mapped = "completed"
+            error_msg = None
+
+        session_factory = _get_db_sessions(settings)
+        async with session_factory() as db:
+            await db.execute(
+                text("""
+                    UPDATE course_material
+                    SET proc_status = :proc_status,
+                        error_message = :error_message,
+                        updated_at = NOW()
+                    WHERE id = :material_id
+                """),
+                {
+                    "proc_status": mapped,
+                    "error_message": error_msg,
+                    "material_id": material_id,
+                },
+            )
+            await db.commit()
+    except Exception as exc:
+        log.error("course_material.pipeline_bg_failed", material_id=material_id, error=str(exc))
+        try:
+            session_factory = _get_db_sessions(settings)
+            async with session_factory() as db:
+                await db.execute(
+                    text("""
+                        UPDATE course_material
+                        SET proc_status = 'failed',
+                            error_message = :error_message,
+                            updated_at = NOW()
+                        WHERE id = :material_id
+                    """),
+                    {"error_message": str(exc), "material_id": material_id},
+                )
+                await db.commit()
+        except Exception:
+            pass
+
+
+@router.post(
+    "/materials",
+    response_model=UploadMaterialResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Upload course material for KG processing (preferred endpoint)",
+    description=(
+        "Accepts a single file upload (PDF/DOCX/PPTX/MD/TXT/PY/IPYNB), stores it "
+        "on OBS, persists a course_material record, then enqueues the LightRAG pipeline. "
+        "**File limits**: single file ≤ 50 MB. "
+        "**Format validation**: 422 with `file_name`, `reason`, `allowed_formats` if format unsupported. "
+        "**Status tracking**: poll GET /materials?course_id=... or GET /status/{track_id}. "
+        "**Auth**: JWT Bearer — teacher or admin only."
+    ),
+)
+async def create_material(
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_roles("teacher", "admin")),
+    file: UploadFile = File(...),
+    course_id: str = Form(...),
+    source_type: Literal["teacher", "student_approved", "student_pending"] = Form(default="teacher"),
+    chunking_strategy: str = Form(default="paragraph_semantic"),
+    redis=Depends(_get_redis_client),
+    settings: Settings = Depends(get_settings),
+):
+    """
+    POST /api/v1/kg/materials
+
+    Supported formats: pdf, docx, pptx, md, txt, py, ipynb
+    Single-file limit: 50 MB
+
+    422 error body:
+      {"file_name": "...", "reason": "...", "allowed_formats": [...]}
+    """
+    filename = file.filename or ""
+    _validate_file_extension(filename)
+    file_bytes = await _read_file_with_limit(file, _MAX_FILE_BYTES)
+
+    # Derive trust_level from source_type
+    _trust_map = {"teacher": 3, "student_approved": 2, "student_pending": 1}
+    trust_level = _trust_map[source_type]
+
+    # Upload to OBS first
+    obs_client = get_obs_client()
+    try:
+        obs_key = await obs_client.upload_file(file_bytes, filename, course_id)
+    except OBSClientError as exc:
+        log.error("kg.obs_upload_failed", filename=filename, error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"OBS upload failed: {exc}",
+        )
+
+    # Ensure course_material table exists
+    await _ensure_material_table(settings)
+
+    material_id = str(uuid.uuid4())
+    track_id = str(uuid.uuid4())
+
+    # Persist initial DB record
+    session_factory = _get_db_sessions(settings)
+    async with session_factory() as db:
+        await db.execute(
+            text("""
+                INSERT INTO course_material
+                    (id, course_id, track_id, filename, obs_key,
+                     file_size, source_type, trust_level, proc_status,
+                     error_message, uploaded_by, created_at, updated_at)
+                VALUES
+                    (:id, :course_id, :track_id, :filename, :obs_key,
+                     :file_size, :source_type, :trust_level, 'pending',
+                     NULL, :uploaded_by, NOW(), NOW())
+            """),
+            {
+                "id": material_id,
+                "course_id": course_id,
+                "track_id": track_id,
+                "filename": filename,
+                "obs_key": obs_key,
+                "file_size": len(file_bytes),
+                "source_type": source_type,
+                "trust_level": trust_level,
+                "uploaded_by": principal.student_id,
+            },
+        )
+        await db.commit()
+
+    # Set Redis initial status
+    initial_status = json.dumps(
+        {"status": "queued", "chunks_count": 0, "nodes_extracted": 0, "error_msg": None}
+    )
+    await redis.set(f"kg:track:{track_id}", initial_status, ex=86400)
+
+    pipeline = get_kg_pipeline()
+    background_tasks.add_task(
+        _bg_run_pipeline_and_update_db,
+        pipeline=pipeline,
+        file_bytes=file_bytes,
+        filename=filename,
+        course_id=course_id,
+        trust_level=trust_level,
+        source_type=source_type,
+        chunking_strategy=chunking_strategy,
+        track_id=track_id,
+        material_id=material_id,
+        settings=settings,
+    )
+
+    log.info(
+        "kg.create_material.queued",
+        material_id=material_id,
+        track_id=track_id,
+        course_id=course_id,
+        filename=filename,
+        trust_level=trust_level,
+    )
+    return UploadMaterialResponse(
+        track_id=track_id,
+        material_id=material_id,
+        status="queued",
+        message="Material processing started",
+    )
+
+
+@router.get(
+    "/materials",
+    response_model=MaterialListResponse,
+    summary="List course materials with processing status",
+    description=(
+        "Returns all uploaded materials for a course, each with its current "
+        "processing status (pending/processing/completed/failed). "
+        "**Auth**: JWT Bearer — teacher or admin only."
+    ),
+)
+async def list_materials(
+    course_id: str = Query(...),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _principal: Principal = Depends(require_roles("teacher", "admin")),
+    settings: Settings = Depends(get_settings),
+):
+    """GET /api/v1/kg/materials?course_id=..."""
+    await _ensure_material_table(settings)
+    session_factory = _get_db_sessions(settings)
+    async with session_factory() as db:
+        count_result = await db.execute(
+            text("SELECT COUNT(*) FROM course_material WHERE course_id = :cid"),
+            {"cid": course_id},
+        )
+        total = count_result.scalar_one()
+
+        rows = await db.execute(
+            text("""
+                SELECT id, course_id, track_id, filename, file_size,
+                       source_type, trust_level, proc_status, error_message,
+                       uploaded_by, created_at, updated_at
+                FROM course_material
+                WHERE course_id = :cid
+                ORDER BY created_at DESC
+                LIMIT :limit OFFSET :offset
+            """),
+            {"cid": course_id, "limit": limit, "offset": offset},
+        )
+        items: list[MaterialStatus] = []
+        for row in rows.fetchall():
+            # Normalise proc_status to canonical values
+            raw_status = str(row.proc_status)
+            canon: Literal["pending", "processing", "completed", "failed"] = {
+                "pending": "pending",
+                "queued": "pending",
+                "preprocessing": "processing",
+                "running": "processing",
+                "processed": "completed",
+                "completed": "completed",
+                "failed": "failed",
+                "error": "failed",
+            }.get(raw_status, "pending")  # type: ignore[assignment]
+            items.append(
+                MaterialStatus(
+                    material_id=str(row.id),
+                    course_id=str(row.course_id),
+                    filename=row.filename,
+                    file_size=row.file_size,
+                    source_type=row.source_type,
+                    trust_level=row.trust_level,
+                    proc_status=canon,
+                    error_message=row.error_message,
+                    uploaded_by=row.uploaded_by,
+                    created_at=row.created_at.isoformat() if row.created_at else "",
+                    updated_at=row.updated_at.isoformat() if row.updated_at else "",
+                    track_id=row.track_id,
+                )
+            )
+
+    return MaterialListResponse(items=items, total=total, course_id=course_id)
+
+
+@router.get(
+    "/materials/{material_id}/kcs",
+    response_model=MaterialKCsResponse,
+    summary="Get knowledge concepts extracted from a material",
+    description=(
+        "Queries TuGraph for KnowledgeNodes tagged to the material's course, then "
+        "cross-references the material's filename in node metadata (nodes upserted "
+        "during pipeline carry course_id, not material_id — so all KCs for that course "
+        "are returned filtered to those created after the material's upload time).\n\n"
+        "Note: because the pipeline associates KCs with `course_id` not `material_id`, "
+        "this endpoint returns KCs created after the material was uploaded within the "
+        "same course.  A future schema migration can add `material_id` to TuGraph nodes.\n\n"
+        "**Auth**: JWT Bearer — teacher or admin only."
+    ),
+)
+async def get_material_kcs(
+    material_id: str,
+    _principal: Principal = Depends(require_roles("teacher", "admin")),
+    neo4j_driver=Depends(_get_neo4j_driver),
+    settings: Settings = Depends(get_settings),
+):
+    """GET /api/v1/kg/materials/{material_id}/kcs"""
+    await _ensure_material_table(settings)
+    session_factory = _get_db_sessions(settings)
+
+    # Look up the material record
+    async with session_factory() as db:
+        result = await db.execute(
+            text("""
+                SELECT id, course_id, filename, proc_status, created_at
+                FROM course_material WHERE id = :mid
+            """),
+            {"mid": material_id},
+        )
+        row = result.fetchone()
+
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"material_id {material_id!r} not found",
+        )
+
+    course_id = str(row.course_id)
+    filename = row.filename
+    upload_ts = row.created_at
+
+    # Query TuGraph for KCs in this course (created >= material upload time is best-effort)
+    # TuGraph stores created_at as Unix ms timestamp set by the pipeline
+    upload_ts_ms = int(upload_ts.timestamp() * 1000) if upload_ts else 0
+
+    try:
+        async with neo4j_driver.session(database=settings.TUGRAPH_DATABASE) as session:
+            cypher_result = await session.run(
+                """
+                MATCH (n:KnowledgeNode)
+                WHERE n.course_id = $cid
+                  AND n.created_at >= $since_ms
+                RETURN n.name AS name, n.entity_type AS entity_type,
+                       n.description AS description, n.bloom_level AS bloom_level,
+                       n.trust_level AS trust_level
+                LIMIT 500
+                """,
+                {"cid": course_id, "since_ms": upload_ts_ms},
+            )
+            kcs: list[KCItem] = []
+            async for rec in cypher_result:
+                kcs.append(
+                    KCItem(
+                        name=rec["name"],
+                        entity_type=rec["entity_type"] or "KnowledgeConcept",
+                        description=rec["description"],
+                        bloom_level=rec["bloom_level"],
+                        trust_level=rec["trust_level"],
+                    )
+                )
+    except Exception as exc:
+        log.error("kg_routes.material_kcs_query_failed", material_id=material_id, error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="TuGraph query failed",
+        )
+
+    return MaterialKCsResponse(
+        material_id=material_id,
+        course_id=course_id,
+        filename=filename,
+        total=len(kcs),
+        kcs=kcs,
+    )
+
+
+@router.delete(
+    "/materials/{material_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a course material and cascade its extracted KCs from TuGraph",
+    description=(
+        "Deletes the course_material DB record and attempts to remove from TuGraph all "
+        "KnowledgeNode entries for the material's course that were created at or after "
+        "the material's upload timestamp.  Qdrant chunks are NOT deleted (shared collection "
+        "per course — chunk-level deletion requires a future dedicated endpoint).\n\n"
+        "**Auth**: JWT Bearer — teacher or admin only.\n"
+        "**Idempotent**: 204 even if material not found."
+    ),
+)
+async def delete_material(
+    material_id: str,
+    _principal: Principal = Depends(require_roles("teacher", "admin")),
+    neo4j_driver=Depends(_get_neo4j_driver),
+    settings: Settings = Depends(get_settings),
+):
+    """DELETE /api/v1/kg/materials/{material_id}"""
+    await _ensure_material_table(settings)
+    session_factory = _get_db_sessions(settings)
+
+    # Look up the material
+    async with session_factory() as db:
+        result = await db.execute(
+            text("SELECT id, course_id, created_at, obs_key FROM course_material WHERE id = :mid"),
+            {"mid": material_id},
+        )
+        row = result.fetchone()
+
+    if row is None:
+        # Idempotent — 204 even if already gone
+        return
+
+    course_id = str(row.course_id)
+    upload_ts = row.created_at
+    upload_ts_ms = int(upload_ts.timestamp() * 1000) if upload_ts else 0
+    obs_key = row.obs_key
+
+    # Delete OBS file if obs_key exists
+    if obs_key:
+        obs_client = get_obs_client()
+        try:
+            await obs_client.delete_object(obs_key)
+        except Exception as exc:
+            log.warning(
+                "kg_routes.delete_material.obs_delete_failed",
+                material_id=material_id,
+                obs_key=obs_key,
+                error=str(exc),
+            )
+            # Soft-fail: continue to delete DB record even if OBS fails
+
+    # Cascade: remove TuGraph KnowledgeNodes created by this material
+    try:
+        async with neo4j_driver.session(database=settings.TUGRAPH_DATABASE) as session:
+            await session.run(
+                """
+                MATCH (n:KnowledgeNode)
+                WHERE n.course_id = $cid AND n.created_at >= $since_ms
+                DETACH DELETE n
+                """,
+                {"cid": course_id, "since_ms": upload_ts_ms},
+            )
+    except Exception as exc:
+        log.warning(
+            "kg_routes.delete_material.tugraph_cascade_failed",
+            material_id=material_id,
+            error=str(exc),
+        )
+        # Soft-fail: continue to delete DB record — KG data may be stale but
+        # the material record should not stay around if we can't reach TuGraph.
+
+    # Delete DB record
+    async with session_factory() as db:
+        await db.execute(
+            text("DELETE FROM course_material WHERE id = :mid"),
+            {"mid": material_id},
+        )
+        await db.commit()
+
+    log.info("kg_routes.delete_material.done", material_id=material_id, course_id=course_id)
+
+
 @router.post(
     "/upload-material",
     response_model=UploadMaterialResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Upload course material for KG processing",
+    description=(
+        "**Deprecated** — prefer POST /api/v1/kg/materials which validates file format "
+        "and persists a trackable course_material record.\n\n"
+        "Kept for backward compatibility. File size limit remains 100 MB on this route."
+    ),
 )
 async def upload_material(
     background_tasks: BackgroundTasks,
@@ -186,7 +798,6 @@ async def upload_material(
         )
         # We allow it through — Docling will handle unsupported formats gracefully
 
-    _MAX_FILE_BYTES = 100 * 1024 * 1024  # 100 MB
     _CHUNK_SIZE = 1024 * 1024  # 1 MB
     chunks: list[bytes] = []
     total = 0
@@ -195,7 +806,7 @@ async def upload_material(
         if not chunk:
             break
         total += len(chunk)
-        if total > _MAX_FILE_BYTES:
+        if total > _LEGACY_MAX_FILE_BYTES:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="File exceeds 100 MB limit",

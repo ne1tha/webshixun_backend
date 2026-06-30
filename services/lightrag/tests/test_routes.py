@@ -536,7 +536,360 @@ class TestContributeNode:
             test_app.dependency_overrides.pop(_get_neo4j_driver, None)
 
 
-# ── Pending content Qdrant gate ───────────────────────────────────────────────
+
+# ── POST /materials ───────────────────────────────────────────────────────────
+
+class TestCreateMaterial:
+    """POST /api/v1/kg/materials — format validation + DB persistence."""
+
+    async def test_401_without_jwt(self, test_app: FastAPI):
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-001"},
+                files={"file": ("test.txt", b"hello", "text/plain")},
+            )
+        assert resp.status_code == 401
+
+    async def test_202_pdf_accepted(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """A .pdf file must return 202 with material_id and track_id."""
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-mat-001", "source_type": "teacher"},
+                files={"file": ("lecture.pdf", b"%PDF-1.4 content here", "application/pdf")},
+            )
+        assert resp.status_code == 202
+        body = resp.json()
+        assert "material_id" in body and body["material_id"] is not None
+        assert "track_id" in body and body["track_id"] is not None
+        assert body["status"] == "queued"
+
+    async def test_202_ipynb_accepted(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """A .ipynb file must be accepted (Docling handles notebooks)."""
+        nb_content = b'{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-mat-002"},
+                files={"file": ("lab.ipynb", nb_content, "application/json")},
+            )
+        assert resp.status_code == 202
+
+    async def test_422_unsupported_format(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """An .exe file must return 422 with file_name, reason, allowed_formats."""
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-mat-003"},
+                files={"file": ("malware.exe", b"\x4d\x5a", "application/octet-stream")},
+            )
+        assert resp.status_code == 422
+        body = resp.json()
+        detail = body.get("detail", {})
+        assert "file_name" in detail
+        assert "reason" in detail
+        assert "allowed_formats" in detail
+        assert "pdf" in detail["allowed_formats"]
+
+    async def test_422_no_extension(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """A file with no extension must return 422."""
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-mat-004"},
+                files={"file": ("noextension", b"data", "application/octet-stream")},
+            )
+        assert resp.status_code == 422
+
+    async def test_202_py_and_md_accepted(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """Python and Markdown files must be accepted."""
+        for filename, content_type, content in [
+            ("script.py", "text/x-python", b"print('hello')"),
+            ("notes.md", "text/markdown", b"# Notes\n\ncontent"),
+        ]:
+            async with _aclient(test_app) as client:
+                resp = await client.post(
+                    "/api/v1/kg/materials",
+                    data={"course_id": f"course-fmt-{filename}"},
+                    files={"file": (filename, content, content_type)},
+                )
+            assert resp.status_code == 202, f"{filename} was rejected: {resp.json()}"
+
+    async def test_redis_key_set_after_upload(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """After upload, the Redis track key must be present."""
+        async with _aclient(test_app) as client:
+            resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": "course-redis-check"},
+                files={"file": ("doc.txt", b"content", "text/plain")},
+            )
+        assert resp.status_code == 202
+        track_id = resp.json()["track_id"]
+        raw = await redis_client.get(f"kg:track:{track_id}")
+        assert raw is not None, "Redis key must be set after upload"
+
+
+# ── GET /materials ────────────────────────────────────────────────────────────
+
+class TestListMaterials:
+    """GET /api/v1/kg/materials?course_id=..."""
+
+    async def test_401_without_jwt(self, test_app: FastAPI):
+        async with _aclient(test_app) as client:
+            resp = await client.get("/api/v1/kg/materials?course_id=c1")
+        assert resp.status_code == 401
+
+    async def test_200_empty_list_for_unknown_course(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """A course with no materials must return an empty list, not 404."""
+        course_id = f"course-no-materials-{uuid.uuid4().hex}"
+        async with _aclient(test_app) as client:
+            resp = await client.get(f"/api/v1/kg/materials?course_id={course_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["items"] == []
+        assert body["total"] == 0
+        assert body["course_id"] == course_id
+
+    async def test_200_lists_uploaded_material(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """A material uploaded via POST /materials must appear in GET /materials."""
+        course_id = f"course-list-{uuid.uuid4().hex}"
+
+        # Upload a material
+        async with _aclient(test_app) as client:
+            upload_resp = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": course_id},
+                files={"file": ("readme.txt", b"content", "text/plain")},
+            )
+        assert upload_resp.status_code == 202
+        material_id = upload_resp.json()["material_id"]
+
+        # List materials
+        async with _aclient(test_app) as client:
+            list_resp = await client.get(f"/api/v1/kg/materials?course_id={course_id}")
+        assert list_resp.status_code == 200
+        body = list_resp.json()
+        assert body["total"] >= 1
+        ids = [item["material_id"] for item in body["items"]]
+        assert material_id in ids
+
+    async def test_403_student_cannot_list(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_student,
+    ):
+        """Students must not be able to list materials (teacher/admin only)."""
+        async with _aclient(test_app) as client:
+            resp = await client.get("/api/v1/kg/materials?course_id=c1")
+        assert resp.status_code == 403
+
+
+# ── GET /materials/{material_id}/kcs ─────────────────────────────────────────
+
+class TestGetMaterialKCs:
+    """GET /api/v1/kg/materials/{material_id}/kcs"""
+
+    async def test_401_without_jwt(self, test_app: FastAPI):
+        async with _aclient(test_app) as client:
+            resp = await client.get(f"/api/v1/kg/materials/{uuid.uuid4()}/kcs")
+        assert resp.status_code == 401
+
+    async def test_404_for_unknown_material(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        async with _aclient(test_app) as client:
+            resp = await client.get(f"/api/v1/kg/materials/{uuid.uuid4()}/kcs")
+        assert resp.status_code == 404
+
+    async def test_200_returns_kcs_shape(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """After uploading a material, the KCs endpoint must return correct shape."""
+        course_id = f"course-kcs-{uuid.uuid4().hex}"
+
+        # Upload
+        async with _aclient(test_app) as client:
+            up = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": course_id},
+                files={"file": ("code.py", b"x = 1", "text/plain")},
+            )
+        assert up.status_code == 202
+        material_id = up.json()["material_id"]
+
+        from app.routers.kg_routes import _get_neo4j_driver
+        driver = _RecordingNeo4jDriver()
+        async def _drv(): yield driver
+        test_app.dependency_overrides[_get_neo4j_driver] = _drv
+        try:
+            async with _aclient(test_app) as client:
+                resp = await client.get(f"/api/v1/kg/materials/{material_id}/kcs")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert "material_id" in body
+            assert "kcs" in body
+            assert "total" in body
+            assert isinstance(body["kcs"], list)
+        finally:
+            test_app.dependency_overrides.pop(_get_neo4j_driver, None)
+
+    async def test_503_when_tugraph_raises_for_kcs(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """TuGraph failure must return 503."""
+        course_id = f"course-kcs-fail-{uuid.uuid4().hex}"
+
+        async with _aclient(test_app) as client:
+            up = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": course_id},
+                files={"file": ("file.txt", b"text", "text/plain")},
+            )
+        material_id = up.json()["material_id"]
+
+        from app.routers.kg_routes import _get_neo4j_driver
+        broken = _BrokenNeo4jDriver("TuGraph down")
+        async def _broken_dep(): yield broken
+        test_app.dependency_overrides[_get_neo4j_driver] = _broken_dep
+        try:
+            async with _aclient(test_app) as client:
+                resp = await client.get(f"/api/v1/kg/materials/{material_id}/kcs")
+            assert resp.status_code == 503
+        finally:
+            test_app.dependency_overrides.pop(_get_neo4j_driver, None)
+
+
+# ── DELETE /materials/{material_id} ──────────────────────────────────────────
+
+class TestDeleteMaterial:
+    """DELETE /api/v1/kg/materials/{material_id}"""
+
+    async def test_401_without_jwt(self, test_app: FastAPI):
+        async with _aclient(test_app) as client:
+            resp = await client.delete(f"/api/v1/kg/materials/{uuid.uuid4()}")
+        assert resp.status_code == 401
+
+    async def test_204_idempotent_for_unknown_material(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """DELETE of a non-existent material must return 204 (idempotent)."""
+        from app.routers.kg_routes import _get_neo4j_driver
+        driver = _RecordingNeo4jDriver()
+        async def _drv(): yield driver
+        test_app.dependency_overrides[_get_neo4j_driver] = _drv
+        try:
+            async with _aclient(test_app) as client:
+                resp = await client.delete(f"/api/v1/kg/materials/{uuid.uuid4()}")
+            assert resp.status_code == 204
+        finally:
+            test_app.dependency_overrides.pop(_get_neo4j_driver, None)
+
+    async def test_204_deletes_existing_material(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_teacher,
+    ):
+        """DELETE must remove the material from the DB."""
+        course_id = f"course-del-{uuid.uuid4().hex}"
+
+        # Upload
+        async with _aclient(test_app) as client:
+            up = await client.post(
+                "/api/v1/kg/materials",
+                data={"course_id": course_id},
+                files={"file": ("del.txt", b"to be deleted", "text/plain")},
+            )
+        material_id = up.json()["material_id"]
+
+        # Verify it appears in list
+        async with _aclient(test_app) as client:
+            list_resp = await client.get(f"/api/v1/kg/materials?course_id={course_id}")
+        ids_before = [i["material_id"] for i in list_resp.json()["items"]]
+        assert material_id in ids_before
+
+        # Delete
+        from app.routers.kg_routes import _get_neo4j_driver
+        driver = _RecordingNeo4jDriver()
+        async def _drv(): yield driver
+        test_app.dependency_overrides[_get_neo4j_driver] = _drv
+        try:
+            async with _aclient(test_app) as client:
+                del_resp = await client.delete(f"/api/v1/kg/materials/{material_id}")
+            assert del_resp.status_code == 204
+        finally:
+            test_app.dependency_overrides.pop(_get_neo4j_driver, None)
+
+        # Verify it no longer appears
+        async with _aclient(test_app) as client:
+            list_resp2 = await client.get(f"/api/v1/kg/materials?course_id={course_id}")
+        ids_after = [i["material_id"] for i in list_resp2.json()["items"]]
+        assert material_id not in ids_after
+
+    async def test_403_student_cannot_delete(
+        self,
+        test_app: FastAPI,
+        redis_client,
+        auth_override_student,
+    ):
+        """Students must not be able to delete materials."""
+        async with _aclient(test_app) as client:
+            resp = await client.delete(f"/api/v1/kg/materials/{uuid.uuid4()}")
+        assert resp.status_code == 403
 
 class TestPendingContentQdrantGate:
     """

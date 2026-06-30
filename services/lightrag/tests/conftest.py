@@ -63,7 +63,7 @@ TEST_STUDENT_ID = "student-uuid-0001"
 TEST_TEACHER_ID = "teacher-uuid-0002"
 TEST_OTHER_STUDENT_ID = "student-uuid-0099"
 
-REDIS_URL = "redis://localhost:6379/0"
+REDIS_URL = "redis://localhost:16379/0"
 QDRANT_HOST = "localhost"
 QDRANT_PORT = 16333
 TUGRAPH_URI = "bolt://localhost:17687"
@@ -154,7 +154,7 @@ def other_student_token() -> str:
 async def redis_client():
     """Real async Redis client."""
     if not _REDIS_OK:
-        pytest.skip("Redis not available at localhost:6379")
+        pytest.skip("Redis not available at localhost:16379")
     from redis.asyncio import Redis
     client = Redis.from_url(REDIS_URL, decode_responses=True)
     yield client

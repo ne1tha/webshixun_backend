@@ -673,3 +673,202 @@ def test_spaced_repetition_due_unauthenticated_returns_401(client):
 def test_course_students_unauthenticated_returns_401(client):
     r = client.get(f"/api/v1/courses/{uuid.uuid4()}/students")
     assert r.status_code == 401
+
+
+# ── Fogg B=MAP motivation trigger ─────────────────────────────────────────────
+
+def test_fogg_trigger_student_can_query_self(client):
+    """Student querying their own fogg-trigger returns 200 with expected fields."""
+    _, s, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/motivation/fogg-trigger/{s['student_id']}?course_id={course['id']}",
+        headers=_bearer(s["access_token"]),
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["student_id"] == s["student_id"]
+    assert data["ability_level"] in ("low", "medium", "high")
+    assert data["motivation_signal"] in ("low", "high")
+    assert "fogg_recommendation" in data
+    assert data["fogg_recommendation"]["action"] in (
+        "simplify_task", "positive_reinforcement", "community_prompt", "continue"
+    )
+
+
+def test_fogg_trigger_student_cannot_query_other(client):
+    """Student querying another student's fogg-trigger should receive 403."""
+    _, s, course = _setup_course_no_submission(client)
+    suffix = uuid.uuid4().hex[:6]
+    _register(client, f"other-fogg-{suffix}@x.com", "student")
+    other = _login(client, f"other-fogg-{suffix}@x.com")
+    r = client.get(
+        f"/api/v1/motivation/fogg-trigger/{s['student_id']}?course_id={course['id']}",
+        headers=_bearer(other["access_token"]),
+    )
+    assert r.status_code == 403
+
+
+def test_fogg_trigger_teacher_can_query_any_student(client):
+    """Teacher can query any student's fogg trigger."""
+    t, s, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/motivation/fogg-trigger/{s['student_id']}?course_id={course['id']}",
+        headers=_bearer(t["access_token"]),
+    )
+    assert r.status_code == 200
+
+
+def test_fogg_trigger_unauthenticated_returns_401(client):
+    r = client.get(
+        f"/api/v1/motivation/fogg-trigger/{uuid.uuid4()}?course_id={uuid.uuid4()}"
+    )
+    assert r.status_code == 401
+
+
+# ── KC at-risk students ────────────────────────────────────────────────────────
+
+_KC_NAMESPACE = uuid.UUID("b3a7f123-4e5d-6789-ab01-cd23ef456789")
+
+_OG_DSN = dict(
+    host="localhost", port=15432, user="edu_app",
+    password="EduApp#2026", database="edu_platform",
+)
+
+
+def _kc_id_for(course_id: str, kc_name: str) -> str:
+    """Compute the deterministic KC UUID used by LearnerStateService.patch."""
+    return str(uuid.uuid5(_KC_NAMESPACE, f"{course_id}:{kc_name}"))
+
+
+def _setup_course_no_submission(client):
+    """Create teacher, student, course (published) without any submission.
+    Avoids the Celery grading task that blocks when Kvrocks is not port-mapped."""
+    import asyncio
+    import asyncpg
+    import bcrypt
+
+    suffix = uuid.uuid4().hex[:6]
+    teacher_email = f"t-ns-{suffix}@x.com"
+    student_email = f"s-ns-{suffix}@x.com"
+
+    async def _insert():
+        conn = await asyncpg.connect(**_OG_DSN)
+        try:
+            t_id = str(uuid.uuid4())
+            s_id = str(uuid.uuid4())
+            pw = bcrypt.hashpw(b"pw12345678", bcrypt.gensalt()).decode()
+            for uid, email, role, trust in [
+                (t_id, teacher_email, "teacher", 3),
+                (s_id, student_email, "student", 1),
+            ]:
+                await conn.execute(
+                    "INSERT INTO student (id, email, password_hash, role, trust_level,"
+                    " reputation_score, profile_json) VALUES ($1,$2,$3,$4,$5,0,'{}')",
+                    uid, email, pw, role, trust,
+                )
+            return t_id, s_id
+        finally:
+            await conn.close()
+
+    _teacher_id, _student_id = asyncio.run(_insert())
+
+    t = _login(client, teacher_email)
+    s = _login(client, student_email)
+    course = client.post("/api/v1/courses", json={"name": "NS-C"}, headers=_bearer(t["access_token"])).json()
+    client.post(f"/api/v1/courses/{course['id']}/publish", headers=_bearer(t["access_token"]))
+    return t, s, course
+
+
+def _setup_kc_and_learner_state(client, student_id, course_id, kc_name="variables", mastery=0.2):
+    """Create a KC via internal patch and return the kc name for lookup."""
+    r = client.patch(
+        f"/api/v1/internal/learner-state/{student_id}/{course_id}",
+        json={
+            "kc_mastery_update": {kc_name: mastery},
+            "misconceptions_add": [],
+            "misconceptions_merge_strategy": "deduplicate",
+        },
+        headers={"x-internal-key": "test-internal-secret"},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_kc_at_risk_teacher_can_access(client):
+    """Teacher can query KC at-risk endpoint; with a student at mastery 0.2 they appear."""
+    t, s, course = _setup_course_no_submission(client)
+    kc_name = "loops"
+    _setup_kc_and_learner_state(client, s["student_id"], course["id"], kc_name=kc_name, mastery=0.15)
+
+    # Derive the deterministic KC id (same formula as LearnerStateService.patch)
+    kc_id = _kc_id_for(course["id"], kc_name)
+
+    r = client.get(
+        f"/api/v1/analytics/kc/{kc_id}/at-risk?course_id={course['id']}",
+        headers=_bearer(t["access_token"]),
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["kc_id"] == kc_id
+    assert "students" in data
+    student_ids = [st["student_id"] for st in data["students"]]
+    assert s["student_id"] in student_ids
+    # Verify the at-risk student has correct fields
+    student_entry = next(st for st in data["students"] if st["student_id"] == s["student_id"])
+    assert student_entry["mastery_prob"] < 0.4
+    assert student_entry["risk_level"] in ("high", "medium")
+
+
+def test_kc_at_risk_student_forbidden(client):
+    """Students cannot access the KC at-risk endpoint."""
+    _, s, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/analytics/kc/{uuid.uuid4()}/at-risk?course_id={course['id']}",
+        headers=_bearer(s["access_token"]),
+    )
+    assert r.status_code == 403
+
+
+def test_kc_at_risk_nonexistent_kc_returns_404(client):
+    """Querying a non-existent KC returns 404."""
+    t, _, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/analytics/kc/{uuid.uuid4()}/at-risk?course_id={course['id']}",
+        headers=_bearer(t["access_token"]),
+    )
+    assert r.status_code == 404
+
+
+def test_kc_at_risk_unauthenticated_returns_401(client):
+    r = client.get(
+        f"/api/v1/analytics/kc/{uuid.uuid4()}/at-risk?course_id={uuid.uuid4()}"
+    )
+    assert r.status_code == 401
+
+
+# ── class_analytics last_week_score_distribution ──────────────────────────────
+
+def test_class_analytics_includes_last_week_distribution(client):
+    """class_analytics response must always include last_week_score_distribution field."""
+    t, _, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/analytics/class/{course['id']}",
+        headers=_bearer(t["access_token"]),
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert "last_week_score_distribution" in data
+    # With fresh test data there will be no submissions in the 7-14 day window
+    # so the field should be an empty list
+    assert isinstance(data["last_week_score_distribution"], list)
+
+
+def test_class_analytics_last_week_distribution_is_empty_when_no_old_submissions(client):
+    """When there are no submissions in the 7-14 day window, last_week_score_distribution is []."""
+    t, _, course = _setup_course_no_submission(client)
+    r = client.get(
+        f"/api/v1/analytics/class/{course['id']}",
+        headers=_bearer(t["access_token"]),
+    )
+    assert r.status_code == 200
+    assert r.json()["last_week_score_distribution"] == []
