@@ -192,9 +192,14 @@ function VerifyEmailForm() {
         const next = searchParams.get("next") ?? "/dashboard";
         router.push(next);
       } else {
-        const data = await res.json().catch(() => ({})) as { detail?: string };
+        await res.json().catch(() => ({}));
+        const VERIFY_ERROR_MAP: Record<number, string> = {
+          400: "验证码无效，请重试",
+          401: "验证码已过期，请重新获取",
+          429: "请求过于频繁，请稍后再试",
+        };
         setHasError(true);
-        setErrorMsg(data.detail ?? "验证码无效，请重试");
+        setErrorMsg(VERIFY_ERROR_MAP[res.status] ?? "验证码无效，请重试");
         triggerShake();
         setDigits(Array(OTP_LENGTH).fill(""));
         inputRefs.current[0]?.focus();

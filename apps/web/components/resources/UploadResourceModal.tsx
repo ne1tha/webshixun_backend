@@ -5,10 +5,12 @@ import Link from 'next/link'
 import type { Course } from '@/lib/types/lms'
 import type { KgNode } from '@/lib/types/kg'
 
+type CourseOption = Pick<Course, 'id' | 'name'>
+
 interface Props {
   onClose: () => void
   onSuccess: () => void
-  courses: Course[]
+  courses: CourseOption[]
   defaultCourseId?: string
 }
 

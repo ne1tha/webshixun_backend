@@ -53,7 +53,7 @@ SETTINGS = {
     "JWT_PUBLIC_KEY": PUBLIC_KEY,
     "JWT_ISSUER": "edu-platform-test",
     "JWT_AUDIENCE": "edu-platform-clients",
-    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
     "INTERNAL_API_KEY": "test-internal-secret",
 }
 
@@ -144,7 +144,7 @@ def test_state_machine_rejects_invalid_transition():
         import uuid as _uuid
 
         engine = create_async_engine(
-            "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+            "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
             future=True,
         )
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -219,7 +219,7 @@ def test_celery_state_machine_conflict_logs_warning(caplog):
         import uuid as _uuid
 
         engine = create_async_engine(
-            "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+            "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
             future=True,
         )
         factory = async_sessionmaker(engine, expire_on_commit=False)

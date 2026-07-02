@@ -43,6 +43,17 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { useUserStore } from '@/lib/store'
 import dynamic from 'next/dynamic'
+import {
+  Check,
+  Circle,
+  ListChecks,
+  Map,
+  MessagesSquare,
+  PartyPopper,
+  Search,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 
 // ── Dynamic imports ────────────────────────────────────────────────────────
 // SandboxEditor: plain Monaco with no anti-copilot session hooks.
@@ -125,13 +136,13 @@ function StepWelcome({ name, onNext }: { name: string; onNext: () => void }) {
 
       <ul className="space-y-3 text-sm text-gray-700">
         {[
-          { icon: '📋', text: '课程任务：写代码、提交，AI 自动批改并给出改进建议' },
-          { icon: '🔍', text: 'AI 问答：遇到不懂的概念，直接用中文提问' },
-          { icon: '🗺️', text: '知识图谱：可视化展示知识点之间的先修关系和你的掌握状态' },
-          { icon: '💬', text: '讨论区：和同学分享解题思路、提问、交流学习资源' },
-        ].map(({ icon, text }) => (
+          { Icon: ListChecks, text: '课程任务：写代码、提交，AI 自动批改并给出改进建议' },
+          { Icon: Search, text: 'AI 问答：遇到不懂的概念，直接用中文提问' },
+          { Icon: Map, text: '知识图谱：可视化展示知识点之间的先修关系和你的掌握状态' },
+          { Icon: MessagesSquare, text: '讨论区：和同学分享解题思路、提问、交流学习资源' },
+        ].map(({ Icon, text }) => (
           <li key={text} className="flex items-start gap-3">
-            <span className="shrink-0 text-base">{icon}</span>
+            <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[#D97000]" aria-hidden="true" />
             <span className="leading-relaxed">{text}</span>
           </li>
         ))}
@@ -554,7 +565,7 @@ function KgGraphModal({ onClose }: { onClose: () => void }) {
             className="rounded p-1 text-gray-400 hover:text-gray-600 focus:outline-none focus:ring-2 focus:ring-orange-500"
             aria-label="关闭"
           >
-            ✕
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -637,7 +648,11 @@ function DemoCourseCard() {
           {DEMO_TASKS.map((t) => (
             <li key={t.id} className="flex items-center gap-2 text-xs text-gray-600">
               <span className={`h-4 w-4 shrink-0 rounded-full border flex items-center justify-center text-[10px] ${t.done ? 'border-green-500 bg-green-50 text-green-600' : 'border-gray-200 text-gray-300'}`}>
-                {t.done ? '✓' : '○'}
+                {t.done ? (
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <Circle className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
               </span>
               <span className={t.done ? 'line-through text-gray-400' : ''}>{t.label}</span>
             </li>
@@ -659,8 +674,8 @@ function DemoCourseCard() {
  * Appears below the sandbox editor to show what AI feedback looks like.
  */
 const AI_FEEDBACK_ITEMS = [
-  { icon: '✓', text: '逻辑正确', color: 'text-green-600', bg: 'bg-green-50 border-green-100' },
-  { icon: '!', text: '建议：使用更具描述性的变量名', color: 'text-amber-600', bg: 'bg-amber-50 border-amber-100' },
+  { Icon: Check, text: '逻辑正确', color: 'text-green-600', bg: 'bg-green-50 border-green-100' },
+  { Icon: TriangleAlert, text: '建议：使用更具描述性的变量名', color: 'text-amber-600', bg: 'bg-amber-50 border-amber-100' },
 ] as const
 
 function DemoAiFeedbackCard() {
@@ -725,7 +740,7 @@ function DemoAiFeedbackCard() {
             variants={itemVariants}
             className={`flex items-start gap-2 rounded border px-2.5 py-1.5 text-xs ${item.bg}`}
           >
-            <span className={`shrink-0 font-bold ${item.color}`}>{item.icon}</span>
+            <item.Icon className={`h-3.5 w-3.5 shrink-0 ${item.color}`} aria-hidden="true" />
             <span className={item.color}>{item.text}</span>
           </motion.li>
         ))}
@@ -829,7 +844,7 @@ function CelebrationModal({ onContinue }: { onContinue: () => void }) {
           className="relative z-[52] w-full max-w-xs rounded-2xl bg-white p-7 text-center shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="mb-3 text-4xl" aria-hidden="true">🎉</div>
+          <PartyPopper className="mx-auto mb-3 h-10 w-10 text-[#D97000]" aria-hidden="true" />
           <h2 className="mb-1 text-lg font-bold text-gray-900">你刚运行了第一段 Python！</h2>
           <p className="mb-5 text-sm text-gray-500">代码执行成功，输出已显示在上方。</p>
           <motion.button

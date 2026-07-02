@@ -5,6 +5,7 @@ const PUBLIC_PREFIXES = ["/auth/", "/api/", "/_next/", "/favicon.ico", "/courses
 const PUBLIC_EXACT = ["/", "/courses", "/resources"]
 const ONBOARDING_PATH = "/onboarding"
 const ADMIN_ROUTES = /^\/admin(\/|$)/
+const TEACHER_ROUTES = /^\/teacher(\/|$)/
 
 function isPublic(pathname: string): boolean {
   if (PUBLIC_EXACT.includes(pathname)) return true
@@ -36,6 +37,10 @@ export function proxy(request: NextRequest) {
   }
 
   if (ADMIN_ROUTES.test(pathname) && role !== "admin") {
+    return NextResponse.redirect(new URL("/dashboard", request.url))
+  }
+
+  if (TEACHER_ROUTES.test(pathname) && role !== "teacher" && role !== "admin") {
     return NextResponse.redirect(new URL("/dashboard", request.url))
   }
 

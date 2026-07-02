@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useReducedMotion } from 'framer-motion'
+import { Check } from 'lucide-react'
 
 interface RunResult {
   stdout: string | null
@@ -116,7 +117,10 @@ export default function CodeRunner({ code, languageId = 71, runTrigger, expected
               {expectedOutput !== undefined && result.stdout !== null && (
                 <div className="mt-2 border-t pt-2">
                   {result.stdout.trimEnd() === expectedOutput.trimEnd() ? (
-                    <p className="text-green-600 font-sans font-medium">与预期输出一致 ✓</p>
+                    <p className="inline-flex items-center gap-1 text-green-600 font-sans font-medium">
+                      与预期输出一致
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                    </p>
                   ) : (
                     <details className="space-y-1">
                       <summary className="cursor-pointer text-amber-600 font-sans font-medium select-none">

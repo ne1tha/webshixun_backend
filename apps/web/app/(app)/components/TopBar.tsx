@@ -725,6 +725,14 @@ export default function TopBar() {
                   >
                     个人资料
                   </Link>
+                  <Link
+                    href="/settings"
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    账号设置
+                  </Link>
                   <button
                     role="menuitem"
                     onClick={handleLogout}

@@ -41,7 +41,7 @@ _OG_HOST = "localhost"
 _OG_PORT = 15432
 _OG_USER = "edu_app"
 _OG_PASS = "EduApp#2026"
-_OG_DB = "edu_platform"
+_OG_DB = "edu_platform_test"
 
 
 async def _insert_privileged_user(email: str, password: str, role: str) -> str:
@@ -78,6 +78,42 @@ async def _insert_privileged_user(email: str, password: str, role: str) -> str:
 def create_privileged_user(email: str, password: str, role: str = "teacher") -> str:
     """Create a teacher/admin test user in the real openGauss database."""
     return asyncio.run(_insert_privileged_user(email, password, role))
+
+
+async def _db_exec_async(sql: str, params: tuple = ()) -> None:
+    import asyncpg
+    conn = await asyncpg.connect(host=_OG_HOST, port=_OG_PORT, user=_OG_USER, password=_OG_PASS, database=_OG_DB)
+    try:
+        pg_sql = sql
+        if params:
+            for i in range(len(params)):
+                pg_sql = pg_sql.replace("%s", f"${i + 1}", 1)
+        await conn.execute(pg_sql, *params)
+    finally:
+        await conn.close()
+
+
+async def _db_fetch_async(sql: str, params: tuple = ()) -> list:
+    import asyncpg
+    conn = await asyncpg.connect(host=_OG_HOST, port=_OG_PORT, user=_OG_USER, password=_OG_PASS, database=_OG_DB)
+    try:
+        pg_sql = sql
+        if params:
+            for i in range(len(params)):
+                pg_sql = pg_sql.replace("%s", f"${i + 1}", 1)
+        return await conn.fetch(pg_sql, *params)
+    finally:
+        await conn.close()
+
+
+def db_exec(sql: str, params: tuple = ()) -> None:
+    """Execute a DML statement against the openGauss test database."""
+    asyncio.run(_db_exec_async(sql, params))
+
+
+def db_fetch(sql: str, params: tuple = ()) -> list[dict]:
+    """Fetch rows from the openGauss test database."""
+    return asyncio.run(_db_fetch_async(sql, params))
 
 
 def _set_service_import_root(path: Path) -> None:

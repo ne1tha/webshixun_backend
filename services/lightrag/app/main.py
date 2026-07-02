@@ -20,7 +20,7 @@ from .kg_pipeline import init_kg_pipeline
 from .llm import init_llm_client
 from .observability import instrument_fastapi, setup_observability
 from .rag_engine import init_rag_engine
-from .routers import kg_routes, qa_routes, kt_routes
+from .routers import kg_routes, qa_routes, kt_routes, kg_edit_routes
 
 log = structlog.get_logger(__name__)
 
@@ -183,6 +183,7 @@ def create_app(settings_override: dict[str, Any] | None = None) -> FastAPI:
 
     # Routers
     app.include_router(kg_routes.router)
+    app.include_router(kg_edit_routes.router)
     app.include_router(qa_routes.router)
     app.include_router(kt_routes.router)
     app.include_router(kt_routes.learning_path_router)
@@ -201,6 +202,7 @@ def _install_dependency_overrides(app: FastAPI, *, redis, neo4j_driver) -> None:
 
     app.dependency_overrides[kg_routes._get_redis_client] = _redis_dep
     app.dependency_overrides[kg_routes._get_neo4j_driver] = _neo4j_dep
+    app.dependency_overrides[kg_edit_routes._get_neo4j_driver] = _neo4j_dep
 
 
 # ── ASGI entry point ──────────────────────────────────────────────────────────

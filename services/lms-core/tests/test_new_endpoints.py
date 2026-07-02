@@ -52,7 +52,7 @@ SETTINGS = {
     "JWT_PUBLIC_KEY": PUBLIC_KEY,
     "JWT_ISSUER": "edu-platform-test",
     "JWT_AUDIENCE": "edu-platform-clients",
-    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
     "INTERNAL_API_KEY": "test-internal-secret",
 }
 
@@ -731,7 +731,7 @@ _KC_NAMESPACE = uuid.UUID("b3a7f123-4e5d-6789-ab01-cd23ef456789")
 
 _OG_DSN = dict(
     host="localhost", port=15432, user="edu_app",
-    password="EduApp#2026", database="edu_platform",
+    password="EduApp#2026", database="edu_platform_test",
 )
 
 

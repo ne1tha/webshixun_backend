@@ -1,0 +1,146 @@
+[
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "heading",
+    "text": "Python 编程与数据分析学习平台",
+    "line": 33,
+    "context": "<h1 className=\"mb-4 text-4xl font-bold tracking-tight text-gray-900\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "description",
+    "text": "系统学习 Python 基础语法、数据结构与 Pandas/NumPy 数据处理，结合实际项目巩固技能。每节课配有自动批改作业和 AI 即时答疑，学完即练，错误有反馈。",
+    "line": 36,
+    "context": "<p className=\"mx-auto mb-6 max-w-2xl text-gray-600\">",
+    "flags": ["technical-term"]
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "description",
+    "text": "知识图谱实时追踪你的掌握度——哪个概念薄弱、下一步练什么，一目了然。间隔重复算法根据遗忘曲线自动安排复习，而不是让你漫无目的地刷题。",
+    "line": 41,
+    "context": "<p className=\"mx-auto mb-6 max-w-2xl text-gray-600\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "description",
+    "text": "学生可上传笔记和参考资料，经教师审核后对全班开放。社区贡献越多，平台的知识库越丰富，所有人受益。",
+    "line": 45,
+    "context": "<p className=\"mx-auto mb-8 max-w-2xl text-gray-600\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "浏览课程",
+    "line": 53,
+    "context": "<Link href=\"/courses\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "注册学习",
+    "line": 59,
+    "context": "<Link href=\"/auth/register\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "heading",
+    "text": "最新课程",
+    "line": 67,
+    "context": "<h2 className=\"mb-6 text-xl font-semibold text-gray-900\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "查看全部课程 →",
+    "line": 78,
+    "context": "<Link href=\"/courses\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "label",
+    "text": "© 2026 python-data-nexus 智慧教育平台",
+    "line": 87,
+    "context": "<p>",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "隐私政策",
+    "line": 90,
+    "context": "<Link href=\"/legal/privacy\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "服务条款",
+    "line": 93,
+    "context": "<Link href=\"/legal/terms\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/page.tsx",
+    "component": "PublicHomePage",
+    "type": "button",
+    "text": "联系我们",
+    "line": 98,
+    "context": "<a href=\"mailto:privacy@python-data-nexus.edu\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/courses/page.tsx",
+    "component": "CoursesPage",
+    "type": "heading",
+    "text": "全部课程",
+    "line": 44,
+    "context": "<h1 className=\"mb-6 text-2xl font-bold text-gray-900\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/resources/page.tsx",
+    "component": "ResourcesPage",
+    "type": "heading",
+    "text": "学习资源",
+    "line": 12,
+    "context": "<h1 className=\"text-2xl font-bold text-gray-900\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/resources/page.tsx",
+    "component": "ResourcesPage",
+    "type": "description",
+    "text": "浏览课程学习资源，或上传你自己整理的资料与同学共享。",
+    "line": 14,
+    "context": "<p className=\"mt-1 text-sm text-gray-500\">",
+    "flags": []
+  },
+  {
+    "file": "(public)/resources/page.tsx",
+    "component": "ResourcesPage",
+    "type": "button",
+    "text": "上传资源",
+    "line": 26,
+    "context": "<Link href=\"/login?redirect=/resources\" aria-label=\"登录后上传学习资源\">",
+    "flags": []
+  }
+]

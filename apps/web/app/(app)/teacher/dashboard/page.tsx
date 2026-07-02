@@ -3,16 +3,19 @@
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { AlertTriangle } from 'lucide-react'
 import { useUserStore } from '@/lib/store'
 import { lmsApi } from '@/lib/api/lms'
-import type { Course, CourseStudent, FeedbackAdoptionByKcResponse, KcAdoptionEntry, KcAtRiskStudent } from '@/lib/types/lms'
+import type { Course, CourseStudent, FeedbackAdoptionByKcResponse, KcAdoptionEntry, KcAtRiskStudent, Section, SectionStudent } from '@/lib/types/lms'
 import { formatStudentName, formatRelativeTime } from '@/lib/utils'
 import AtRiskStudentList from '@/components/teacher/AtRiskStudentList'
 import InterventionLog from '@/components/teacher/InterventionLog'
 import GradingBacklogCard from '@/components/teacher/GradingBacklogCard'
 import { formatAbsolute, formatDateShort, formatRelative } from '@/lib/utils/date'
 import { StudentAvatar } from '@/components/ui/StudentAvatar'
+import SectionSwitcher from '@/components/sections/SectionSwitcher'
 
 // ── Community review queue backlog ─────────────────────────────────────────
 // Fetches pending review count from the community API review-queue endpoint.
@@ -297,10 +300,11 @@ function FeedbackAdoptionChart({
             </span>
             {kc.student_count_low > 0 && (
               <div
-                className="shrink-0 rounded bg-red-50 px-1 py-0.5 text-xs text-red-600"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded bg-red-50 px-1 py-0.5 text-xs text-red-600"
                 title={`${kc.student_count_low} 名学生采纳率低于 30%`}
               >
-                ⚠ {kc.student_count_low}
+                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                {kc.student_count_low}
               </div>
             )}
           </button>
@@ -364,11 +368,20 @@ const RISK_LABEL: Record<string, string> = {
 export default function TeacherDashboardPage() {
   const user = useUserStore((s) => s.user)
   const prefersReduced = useReducedMotion()
+  const router = useRouter()
+  const searchParams = useSearchParams()
   const [courses, setCourses] = useState<Course[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loadedId, setLoadedId] = useState<string | null>(null)
+
+  // ── Section switcher state ─────────────────────────────────────────────────
+  const [sections, setSections] = useState<Section[]>([])
+  const [sectionsLoading, setSectionsLoading] = useState(false)
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null)
+  // Per-section student arrays for client-side filtering and attendance overview
+  const [sectionStudentSets, setSectionStudentSets] = useState<Map<string, SectionStudent[]>>(new Map())
 
   // Feature 1: score bucket drill-down
   const [selectedBucket, setSelectedBucket] = useState<string | null>(null)
@@ -437,6 +450,12 @@ export default function TeacherDashboardPage() {
   // Used for the "直接通知" button on at-risk student cards
   const [directNotifyMap, setDirectNotifyMap] = useState<Map<string, 'idle' | 'loading' | 'done' | 'error'>>(new Map())
 
+  // ── Attendance overview (G-web-ux.md §2.2 + Phase3§3.7) ─────────────────────
+  // Counts students by attendance zone: safe (≥90%), warning (75–89%), banned (<75%)
+  const [attendanceOverview, setAttendanceOverview] = useState<{
+    safe: number; warning: number; banned: number; total: number
+  } | null>(null)
+
   // ── Attendance quick-action (Issue 1) ─────────────────────────────────────
   // POST /classroom/attendance — lms-api.yaml §2149
   const [attendanceState, setAttendanceState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
@@ -471,6 +490,55 @@ export default function TeacherDashboardPage() {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : '加载课程失败'))
   }, [user])
 
+  // ── Load sections when course changes ─────────────────────────────────────
+  // Sections drive the SectionSwitcher and client-side at-risk student filtering.
+  // Non-blocking: failure silently leaves sections empty (switcher hidden).
+  useEffect(() => {
+    if (!selectedId) return
+    let cancelled = false
+    setSections([])
+    setSectionStudentSets(new Map())
+    setSectionsLoading(true)
+    // Restore selectedSectionId: URL → localStorage → null
+    const fromUrl = searchParams.get('class')
+    if (fromUrl) {
+      setSelectedSectionId(fromUrl)
+    } else {
+      try {
+        const stored = localStorage.getItem(`last_section_${selectedId}`)
+        setSelectedSectionId(stored ?? null)
+      } catch {
+        setSelectedSectionId(null)
+      }
+    }
+    lmsApi.getSections(selectedId, { page_size: 50 })
+      .then(async (res) => {
+        if (cancelled) return
+        const secs = res.data ?? []
+        setSections(secs)
+        setSectionsLoading(false)
+        // Pre-fetch per-section student arrays for at-risk filtering + attendance
+        const entries = await Promise.allSettled(
+          secs.map((s) => lmsApi.getSectionStudents(s.section_id, { page_size: 200 }))
+        )
+        if (cancelled) return
+        const sets = new Map<string, SectionStudent[]>()
+        entries.forEach((r, i) => {
+          const sec = secs[i]
+          if (r.status === 'fulfilled' && sec) {
+            sets.set(sec.section_id, r.value.data)
+          }
+        })
+        setSectionStudentSets(sets)
+      })
+      .catch(() => {
+        if (!cancelled) setSectionsLoading(false)
+      })
+    return () => { cancelled = true }
+  // searchParams intentionally excluded — only run on course change
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId])
+
   useEffect(() => {
     if (!selectedId) return
     let cancelled = false
@@ -497,6 +565,7 @@ export default function TeacherDashboardPage() {
     // Reset quick-action states when course changes
     setAttendanceState('idle')
     setAttendanceSession(null)
+    setAttendanceOverview(null)
     setPollFormOpen(false)
     setPollCreated(null)
     setPollState('idle')
@@ -553,9 +622,33 @@ export default function TeacherDashboardPage() {
     }).catch((e: unknown) => {
       if (!cancelled) { setError(e instanceof Error ? e.message : '加载分析数据失败'); setLoadedId(selectedId) }
     })
+
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
+
+  // ── Attendance overview: recompute from sectionStudentSets + selectedSectionId ──
+  // Runs whenever section data loads or the section filter changes.
+  // This replaces the previous inline fetch inside the selectedId effect.
+  useEffect(() => {
+    if (sectionStudentSets.size === 0) return
+    const seen = new Set<string>()
+    let safe = 0, warning = 0, banned = 0
+    const studentArrays = selectedSectionId
+      ? [sectionStudentSets.get(selectedSectionId) ?? []]
+      : Array.from(sectionStudentSets.values())
+    for (const arr of studentArrays) {
+      for (const stu of arr) {
+        if (seen.has(stu.student_id)) continue
+        seen.add(stu.student_id)
+        const rate = stu.attendance_rate
+        if (stu.is_exam_banned || rate < 0.75) banned++
+        else if (rate < 0.9) warning++
+        else safe++
+      }
+    }
+    setAttendanceOverview({ safe, warning, banned, total: seen.size })
+  }, [sectionStudentSets, selectedSectionId])
 
   // Feature 3 + Feature 1 panel notify handler
   // Returns the intervention_id from the backend response — stored in localStorage
@@ -576,13 +669,18 @@ export default function TeacherDashboardPage() {
   }, [])
 
   // Batch notify: notify all high-risk (risk_level === 'high') students
+  // in the currently selected section (or all if no section selected)
   const handleBatchNotifyHighRisk = useCallback(async () => {
     if (!analytics || batchNotifyState !== 'idle') return
-    const highRisk = analytics.at_risk_students.filter((s) => s.risk_level === 'high')
-    if (highRisk.length === 0) return
+    const sectionStudents = selectedSectionId ? sectionStudentSets.get(selectedSectionId) : null
+    const idSet = sectionStudents ? new Set(sectionStudents.map((s) => s.student_id)) : null
+    const candidates = analytics.at_risk_students.filter(
+      (s) => s.risk_level === 'high' && (!idSet || idSet.has(s.student_id))
+    )
+    if (candidates.length === 0) return
     setBatchNotifyState('loading')
     try {
-      await Promise.all(highRisk.map((s) => lmsApi.triggerIntervention(s.student_id, 'proactive_message')))
+      await Promise.all(candidates.map((s) => lmsApi.triggerIntervention(s.student_id, 'proactive_message')))
       setBatchNotifyState('success')
       setLogRefreshKey((k) => k + 1)
     } catch {
@@ -590,10 +688,23 @@ export default function TeacherDashboardPage() {
     } finally {
       setTimeout(() => setBatchNotifyState('idle'), 3000)
     }
-  }, [analytics, batchNotifyState])
+  }, [analytics, batchNotifyState, selectedSectionId, sectionStudentSets])
 
   // Find KC detail for drill-down (declared before JSX to avoid TDZ)
   const selectedKcData = analytics?.kc_heatmap.find((k) => k.kc_name === selectedKc) ?? null
+
+  // ── Section-filtered at-risk students ─────────────────────────────────────
+  // When a section is selected and we have its student array, filter the list.
+  // Falls back to the full list when: no section is selected, section data is
+  // still loading, or the section has no students in sectionStudentSets yet.
+  const filteredAtRiskStudents = (() => {
+    if (!analytics) return []
+    if (!selectedSectionId) return analytics.at_risk_students
+    const sectionStudents = sectionStudentSets.get(selectedSectionId)
+    if (!sectionStudents) return analytics.at_risk_students
+    const idSet = new Set(sectionStudents.map((s) => s.student_id))
+    return analytics.at_risk_students.filter((s) => idSet.has(s.student_id))
+  })()
 
   // Escape key closes score bucket panel and KC drill panel
   useEffect(() => {
@@ -716,6 +827,20 @@ export default function TeacherDashboardPage() {
     }
   }, [])
 
+  // ── Section change handler ─────────────────────────────────────────────────
+  // Syncs state + URL (?class=) + localStorage; does not trigger analytics re-fetch
+  // because analytics is course-level. Filtering is client-side.
+  const handleSectionChange = useCallback((sectionId: string | null) => {
+    setSelectedSectionId(sectionId)
+    const next = new URLSearchParams(searchParams.toString())
+    if (sectionId) {
+      next.set('class', sectionId)
+    } else {
+      next.delete('class')
+    }
+    router.replace(`?${next.toString()}`, { scroll: false })
+  }, [router, searchParams])
+
   // ── Attendance handler (Issue 1) ───────────────────────────────────────────
   const handleStartAttendance = useCallback(async () => {
     if (!selectedId || attendanceState === 'loading') return
@@ -793,7 +918,18 @@ export default function TeacherDashboardPage() {
         </ol>
       </nav>
       <div className="mb-6 flex items-center justify-between gap-4 flex-wrap">
-        <h1 className="text-2xl font-bold text-gray-900">教师数据看板</h1>
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-2xl font-bold text-gray-900">教师数据看板</h1>
+          {sections.length > 0 && selectedId && (
+            <SectionSwitcher
+              sections={sections}
+              value={selectedSectionId}
+              onChange={handleSectionChange}
+              loading={sectionsLoading || loading}
+              courseId={selectedId}
+            />
+          )}
+        </div>
         <div className="flex items-center gap-3 flex-wrap">
           {analytics && (
             <GradesExportButton
@@ -1080,15 +1216,76 @@ export default function TeacherDashboardPage() {
             </AnimatePresence>
           </div>
 
+          {/* Attendance overview card — G-web-ux.md §2.2 + Phase3§3.7
+               Color bar: green-300=#86EFAC (≥90%), amber-200=#FDE68A (75-89%), red-300=#FCA5A5 (<75%) */}
+          <div className="rounded-lg border bg-white p-5 shadow-sm">
+            <h2 className="text-sm font-semibold text-gray-700 mb-3">本学期出勤概况</h2>
+            {attendanceOverview && attendanceOverview.total > 0 ? (
+              <>
+                {/* Color bar */}
+                <div
+                  className="flex overflow-hidden rounded-[4px] mb-2"
+                  style={{ height: 24 }}
+                  role="img"
+                  aria-label={`出勤概况：安全 ${attendanceOverview.safe} 人，预警 ${attendanceOverview.warning} 人，禁考 ${attendanceOverview.banned} 人`}
+                >
+                  {attendanceOverview.safe > 0 && (
+                    <div
+                      style={{ background: '#86EFAC', flexBasis: `${(attendanceOverview.safe / attendanceOverview.total) * 100}%` }}
+                      title={`≥90% 出勤 · ${attendanceOverview.safe} 人`}
+                    />
+                  )}
+                  {attendanceOverview.warning > 0 && (
+                    <div
+                      style={{ background: '#FDE68A', flexBasis: `${(attendanceOverview.warning / attendanceOverview.total) * 100}%` }}
+                      title={`75–89% 出勤 · ${attendanceOverview.warning} 人`}
+                    />
+                  )}
+                  {attendanceOverview.banned > 0 && (
+                    <div
+                      style={{ background: '#FCA5A5', flexBasis: `${(attendanceOverview.banned / attendanceOverview.total) * 100}%` }}
+                      title={`<75% 出勤 · ${attendanceOverview.banned} 人`}
+                    />
+                  )}
+                </div>
+                {/* Count labels */}
+                <div className="flex gap-3 text-xs mb-3">
+                  <span style={{ color: '#15803D' }}>{attendanceOverview.safe} 人</span>
+                  <span style={{ color: '#D97706' }}>{attendanceOverview.warning} 人</span>
+                  <span style={{ color: '#DC2626' }}>{attendanceOverview.banned} 人</span>
+                </div>
+                {/* Link to grades if anyone is below threshold */}
+                {attendanceOverview.banned > 0 ? (
+                  <p className="text-xs text-gray-600">
+                    <span style={{ fontWeight: 700, color: '#DC2626' }}>{attendanceOverview.banned}</span>
+                    {' '}名学生出勤率低于 75%，{' '}
+                    <a
+                      href="/teacher/grades?attendance_filter=below75"
+                      className="text-[#2563EB] font-medium hover:underline"
+                    >
+                      查看名单
+                    </a>
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-400">全员出勤率达标</p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-gray-400">
+                {attendanceOverview === null ? '加载中…' : '暂无出勤数据'}
+              </p>
+            )}
+          </div>
+
           {/* At-risk students with notify */}
           <div className="rounded-lg border bg-white p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
               <h2 className="text-sm font-semibold text-gray-700">
                 预警学生
-                <span className="ml-2 text-gray-400 font-normal">{analytics.at_risk_students.length} 人</span>
+                <span className="ml-2 text-gray-400 font-normal">{filteredAtRiskStudents.length} 人</span>
               </h2>
               {/* Batch notify all high-risk students */}
-              {analytics.at_risk_students.some((s) => s.risk_level === 'high') && (
+              {filteredAtRiskStudents.some((s) => s.risk_level === 'high') && (
                 <button
                   type="button"
                   onClick={handleBatchNotifyHighRisk}
@@ -1107,12 +1304,12 @@ export default function TeacherDashboardPage() {
                   {batchNotifyState === 'loading' ? '发送中…' :
                    batchNotifyState === 'success' ? '批量通知已发出' :
                    batchNotifyState === 'error' ? '发送失败，请重试' :
-                   `批量通知高风险学生 ${analytics.at_risk_students.filter((s) => s.risk_level === 'high').length} 人`}
+                   `批量通知高风险学生 ${filteredAtRiskStudents.filter((s) => s.risk_level === 'high').length} 人`}
                 </button>
               )}
             </div>
             <AtRiskStudentList
-              students={analytics.at_risk_students.map((s) => ({
+              students={filteredAtRiskStudents.map((s) => ({
                 ...s,
                 risk_level: s.risk_level as 'high' | 'medium',
               }))}
@@ -1699,11 +1896,22 @@ export default function TeacherDashboardPage() {
               without navigating away. Shows the generated code and expiry.
               Source: design/goals/E2-teacher-flow.md §场景3 (课堂互动) */}
           <div className="rounded-lg border bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <svg className="w-5 h-5 text-orange-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-              </svg>
-              <h2 className="text-sm font-semibold text-gray-700">课堂签到</h2>
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <svg className="w-5 h-5 text-orange-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                </svg>
+                <h2 className="text-sm font-semibold text-gray-700">课堂签到</h2>
+              </div>
+              {/* 查看名单：跳转成绩页，自动筛选出勤率低于 75% 的学生 */}
+              {selectedId && (
+                <Link
+                  href={`/teacher/grades?course_id=${encodeURIComponent(selectedId)}&att_filter=low`}
+                  className="text-xs text-orange-600 hover:underline shrink-0"
+                >
+                  查看名单
+                </Link>
+              )}
             </div>
             <p className="text-xs text-gray-500 mb-3">
               发起签到后学生凭签到码完成核验，系统自动记录出勤。

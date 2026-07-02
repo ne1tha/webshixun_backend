@@ -50,7 +50,7 @@ mQrwewYBvzE/6bLjY+w+9cRnw3xeduNgZgTYTQbNKTE4T1ar+IVhmXz68mMpF0E8
 -----END PUBLIC KEY-----""",
     "JWT_ISSUER": "edu-platform-test",
     "JWT_AUDIENCE": "edu-platform-clients",
-    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
     "INTERNAL_API_KEY": "test-internal-secret",
 }
 

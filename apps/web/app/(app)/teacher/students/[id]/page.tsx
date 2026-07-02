@@ -21,10 +21,11 @@
  *  - Framer Motion: AnimatePresence + tween for system-initiated reveals
  */
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { BookOpen, MessageSquare, Settings, Siren, type LucideIcon } from 'lucide-react'
 import { useUserStore } from '@/lib/store'
 import { lmsApi } from '@/lib/api/lms'
 import { aiTutorApi } from '@/lib/api/ai-tutor'
@@ -309,6 +310,15 @@ function MisconceptionDiagnosisPanel({
     setRunning(false)
   }, [studentId, tasksToAnalyse, running])
 
+  // Auto-trigger once on mount when there are tasks to analyse
+  const autoTriggeredRef = useRef(false)
+  useEffect(() => {
+    if (autoTriggeredRef.current || running || done || tasksToAnalyse.length === 0) return
+    autoTriggeredRef.current = true
+    handleDiagnose()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []) // fires once on mount; handleDiagnose is stable enough at this point
+
   if (tasksToAnalyse.length === 0) {
     return (
       <p className="text-sm text-gray-400">
@@ -327,17 +337,20 @@ function MisconceptionDiagnosisPanel({
             <br />
             <span className="text-amber-600">注：前端无法获取原始代码，以反馈摘要代替，诊断结果仅供参考。</span>
           </p>
-          <button
-            type="button"
-            onClick={handleDiagnose}
-            disabled={running}
-            className="shrink-0 flex items-center gap-1.5 rounded-md border border-orange-300 bg-white px-3 py-1.5 text-xs font-medium text-orange-600 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
-          >
-            {running && (
-              <span className="h-3 w-3 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden="true" />
-            )}
-            {running ? '诊断中…' : '运行误解诊断'}
-          </button>
+          {running ? (
+            <div className="shrink-0 flex items-center gap-1.5 rounded-md border border-orange-100 bg-orange-50 px-3 py-1.5" aria-live="polite" aria-busy="true">
+              <span className="h-3 w-3 rounded-full border-2 border-orange-400 border-t-transparent animate-spin" aria-hidden="true" />
+              <span className="text-xs text-orange-500">正在分析学习模式…</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleDiagnose}
+              className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-400 hover:text-gray-600 hover:border-gray-300 transition-colors"
+            >
+              重新诊断
+            </button>
+          )}
         </div>
       )}
 
@@ -415,11 +428,11 @@ function MisconceptionDiagnosisPanel({
 // Timeline shows intervention history (stored in local state for now;
 // backend enhancement would add GET /interventions/{student_id}).
 
-const INTERVENTION_CONFIG: Record<InterventionType, { label: string; color: string; icon: string }> = {
-  talk: { label: '单独谈话', color: 'text-blue-700 bg-blue-50 border-blue-200', icon: '💬' },
-  resource: { label: '发送资源', color: 'text-green-700 bg-green-50 border-green-200', icon: '📚' },
-  difficulty: { label: '调整难度', color: 'text-amber-700 bg-amber-50 border-amber-200', icon: '⚙️' },
-  escalate: { label: '升级处理', color: 'text-red-700 bg-red-50 border-red-200', icon: '🚨' },
+const INTERVENTION_CONFIG: Record<InterventionType, { label: string; color: string; Icon: LucideIcon }> = {
+  talk: { label: '单独谈话', color: 'text-blue-700 bg-blue-50 border-blue-200', Icon: MessageSquare },
+  resource: { label: '发送资源', color: 'text-green-700 bg-green-50 border-green-200', Icon: BookOpen },
+  difficulty: { label: '调整难度', color: 'text-amber-700 bg-amber-50 border-amber-200', Icon: Settings },
+  escalate: { label: '升级处理', color: 'text-red-700 bg-red-50 border-red-200', Icon: Siren },
 }
 
 function InterventionPanel({
@@ -471,7 +484,7 @@ function InterventionPanel({
             disabled={submitting}
             className={`flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${cfg.color}`}
           >
-            <span aria-hidden="true">{cfg.icon}</span>
+            <cfg.Icon className="h-4 w-4" aria-hidden="true" />
             {cfg.label}
           </button>
         ))}
@@ -539,9 +552,10 @@ function InterventionPanel({
                 transition={prefersReduced ? { duration: 0 } : { ...tweenTransition, delay: idx * 0.05 }}
                 className={`flex items-start gap-3 rounded-lg border p-3 ${INTERVENTION_CONFIG[record.type].color}`}
               >
-                <span className="shrink-0 text-xl" aria-hidden="true">
-                  {INTERVENTION_CONFIG[record.type].icon}
-                </span>
+                {(() => {
+                  const TimelineIcon = INTERVENTION_CONFIG[record.type].Icon
+                  return <TimelineIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                })()}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
                     <span className="text-sm font-medium">{INTERVENTION_CONFIG[record.type].label}</span>
@@ -563,6 +577,60 @@ function InterventionPanel({
         <p className="text-sm text-gray-400">
           尚无干预记录。点击上方按钮记录教师对该学生的干预行动。
         </p>
+      )}
+    </div>
+  )
+}
+
+// ── Action recommendations strip ─────────────────────────────────────────
+// Reads warning_features from the risk entry and surfaces 1–3 inline actions.
+// Compact: never taller than two lines. Orange light-weight style.
+function ActionRecommendations({
+  riskEntry,
+  onNotify,
+}: {
+  riskEntry: RiskEntry
+  onNotify: () => Promise<void>
+}) {
+  const features = riskEntry.warning_features.map((f) => f.feature)
+
+  const hasInactive = features.some((f) => /未活动|未提交|inactive/i.test(f))
+  const hasWeakKc   = features.some((f) => /知识点|掌握/i.test(f))
+  const hasLowScore = features.some((f) => /低分|score|consecutive/i.test(f))
+
+  if (!hasInactive && !hasWeakKc && !hasLowScore) return null
+
+  const scrollTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-orange-100 bg-orange-50 px-3 py-2"
+      role="region"
+      aria-label="建议行动"
+    >
+      <span className="shrink-0 text-xs font-medium text-orange-700">建议行动：</span>
+      {hasInactive && (
+        <NotifyButton studentId={riskEntry.student_id} onNotify={onNotify} />
+      )}
+      {hasWeakKc && (
+        <button
+          type="button"
+          onClick={() => scrollTo('kc-heading')}
+          className="flex items-center gap-1 rounded-md border border-orange-200 bg-white px-2.5 py-1 text-xs font-medium text-orange-600 hover:bg-orange-50 transition-colors"
+        >
+          查看弱项知识点
+        </button>
+      )}
+      {hasLowScore && (
+        <button
+          type="button"
+          onClick={() => scrollTo('intervention-heading')}
+          className="flex items-center gap-1 rounded-md border border-orange-200 bg-white px-2.5 py-1 text-xs font-medium text-orange-600 hover:bg-orange-50 transition-colors"
+        >
+          记录干预
+        </button>
       )}
     </div>
   )
@@ -751,12 +819,15 @@ export default function TeacherStudentDetailPage() {
                 </p>
               </div>
               <div className="rounded-xl border bg-white p-4 shadow-sm">
-                <p className="text-xs text-gray-500">排名百分位</p>
+                <p className="text-xs text-gray-500">班级排名</p>
                 <p className="mt-1 text-2xl font-bold text-gray-900">
                   {analytics.rank_percentile != null
-                    ? `前 ${(100 - analytics.rank_percentile).toFixed(0)}%`
+                    ? `超过 ${analytics.rank_percentile.toFixed(0)}%`
                     : '—'}
                 </p>
+                {analytics.rank_percentile != null && (
+                  <p className="mt-0.5 text-xs text-gray-400">的同学</p>
+                )}
               </div>
               <div className="rounded-xl border bg-white p-4 shadow-sm">
                 <p className="text-xs text-gray-500">已提交任务</p>
@@ -795,6 +866,11 @@ export default function TeacherStudentDetailPage() {
                   最近活跃：{formatRelative(riskEntry.last_active_at)}
                 </p>
               </section>
+            )}
+
+            {/* Action recommendations */}
+            {riskEntry && (
+              <ActionRecommendations riskEntry={riskEntry} onNotify={handleNotify} />
             )}
 
             {/* KC mastery */}

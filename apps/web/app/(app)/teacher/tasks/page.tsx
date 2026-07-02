@@ -114,6 +114,18 @@ function TaskRow({ task, index, reducedMotion, selected, onSelect, onDeleteReque
       <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${typeColor}`}>
         {typeLabel}
       </span>
+      {/* Section assignment tag: shown when task is targeted to specific sections */}
+      {task.section_assignments && task.section_assignments.length > 0 && (
+        <span
+          className="shrink-0 rounded px-2 py-0.5 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200"
+          title={task.section_assignments.map((s) => s.section_code).join('、')}
+          aria-label={`仅发布给：${task.section_assignments.map((s) => s.section_code).join('、')}`}
+        >
+          {task.section_assignments.length === 1
+            ? `${task.section_assignments[0]!.section_code}专属`
+            : `${task.section_assignments.length}个班级`}
+        </span>
+      )}
       <span className="flex-1 min-w-0 text-sm font-medium text-gray-800 truncate" title={task.title}>
         {task.title}
       </span>

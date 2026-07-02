@@ -21,6 +21,7 @@
 import { useState, useCallback, useId } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion'
+import { X } from 'lucide-react'
 import { lmsApi } from '@/lib/api/lms'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -68,7 +69,7 @@ function Toast({ message, type, onDismiss }: ToastProps) {
         aria-label="关闭提示"
         className="ml-2 opacity-80 hover:opacity-100"
       >
-        ✕
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </motion.div>
   )

@@ -152,6 +152,14 @@ export async function POST(request: NextRequest) {
     }),
   });
 
-  const data = await upstream.json().catch(() => ({ detail: upstream.statusText }));
-  return NextResponse.json(data, { status: upstream.status });
+  const upstreamStatus = upstream.status;
+  const data = await upstream.json().catch(() => {
+    let detail = '操作失败，请稍后重试';
+    if (upstreamStatus === 401 || upstreamStatus === 403) detail = '无权限执行此操作';
+    else if (upstreamStatus === 404) detail = '请求的内容不存在';
+    else if (upstreamStatus === 422) detail = '请求数据有误，请检查后重试';
+    else if (upstreamStatus >= 500 && upstreamStatus < 600) detail = '服务暂时不可用，请稍后重试';
+    return { detail };
+  });
+  return NextResponse.json(data, { status: upstreamStatus });
 }

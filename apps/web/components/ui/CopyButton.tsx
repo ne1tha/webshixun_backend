@@ -5,7 +5,7 @@
  *
  * Design constraints (from web research + educational-ux):
  * - Uses navigator.clipboard.writeText() (supported in all modern browsers)
- * - Checkmark feedback for 1.5s (green ✓), then restores to copy icon
+ * - Check icon feedback for 1.5s, then restores to copy icon
  * - Accessible: aria-label + aria-live announcement for screen readers
  * - Tween motion (system-initiated state change after user click)
  * - Mobile-friendly: no hover dependency

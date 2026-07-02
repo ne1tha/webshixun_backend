@@ -6,7 +6,7 @@
  * Wraps <pre><code> with a positioned copy button in the top-right corner.
  * Design constraints:
  * - Copy button visible on all devices (no hover-only)
- * - 1.5s checkmark feedback (green ✓)
+ * - 1.5s check icon feedback
  * - Accessible: aria-label, keyboard navigation
  */
 

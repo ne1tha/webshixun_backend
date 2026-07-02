@@ -28,8 +28,18 @@ export async function POST(
   );
 
   if (!upstream.ok || !upstream.body) {
-    const errText = await upstream.text().catch(() => upstream.statusText);
-    return new Response(errText, { status: upstream.status });
+    const status = upstream.status;
+    let message = '操作失败，请稍后重试';
+    if (status === 401 || status === 403) message = '无权限执行此操作';
+    else if (status === 404) message = '请求的内容不存在';
+    else if (status === 422) message = '请求数据有误，请检查后重试';
+    else if (status >= 500 && status < 600) message = '服务暂时不可用，请稍后重试';
+    // Log technical detail server-side only
+    await upstream.text().catch(() => {});
+    return new Response(JSON.stringify({ detail: message }), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   // Forward the upstream Content-Type verbatim.

@@ -57,7 +57,7 @@ def client():
             "JWT_ISSUER": "edu-platform-test",
             "JWT_AUDIENCE": "edu-platform-clients",
             "RalphStatementsEndpoint": "http://ralph-lrs:8100/xAPI/statements",
-            "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+            "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
             "ENABLE_DEBUG_ENDPOINTS": True,
             "INTERNAL_API_KEY": "test-internal-secret",
         }

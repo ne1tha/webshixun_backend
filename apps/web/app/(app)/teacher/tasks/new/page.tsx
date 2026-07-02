@@ -20,9 +20,19 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion'
 import dynamic from 'next/dynamic'
+import {
+  ChartColumn,
+  CheckSquare,
+  ClipboardList,
+  Code2,
+  FileText,
+  Video,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { lmsApi } from '@/lib/api/lms'
 import { useUserStore } from '@/lib/store'
-import type { Course, TaskType } from '@/lib/types/lms'
+import type { Course, TaskType, Section, SectionStudent } from '@/lib/types/lms'
 import { VideoUploader } from '@/components/teacher/VideoUploader'
 
 // Monaco loaded lazily — never enters the main bundle
@@ -35,7 +45,7 @@ const MonacoEditor = dynamic(
 
 interface TaskTypeConfig {
   label: string
-  emoji: string
+  Icon: LucideIcon
   description: string
   hasRubric: boolean
   hasStarterCode: boolean
@@ -45,7 +55,7 @@ interface TaskTypeConfig {
 const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   assignment: {
     label: '作业',
-    emoji: '💻',
+    Icon: Code2,
     description: '代码/文本提交，支持 AI 自动批改',
     hasRubric: true,
     hasStarterCode: true,
@@ -53,7 +63,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   quiz: {
     label: '测验',
-    emoji: '📝',
+    Icon: CheckSquare,
     description: '计时代码测验，AI 自动评分',
     hasRubric: true,
     hasStarterCode: true,
@@ -61,7 +71,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   video: {
     label: '视频',
-    emoji: '🎬',
+    Icon: Video,
     description: '学生观看视频，系统追踪观看进度',
     hasRubric: false,
     hasStarterCode: false,
@@ -69,7 +79,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   document: {
     label: '文档',
-    emoji: '📄',
+    Icon: FileText,
     description: '学生上传文档，教师手动批改',
     hasRubric: false,
     hasStarterCode: false,
@@ -77,7 +87,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   report: {
     label: '报告',
-    emoji: '📊',
+    Icon: ChartColumn,
     description: '项目报告提交，支持 AI 语义分析',
     hasRubric: true,
     hasStarterCode: false,
@@ -85,7 +95,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   exam: {
     label: '考试',
-    emoji: '📋',
+    Icon: ClipboardList,
     description: '正式考试，限时作答，AI 辅助批改。推荐使用智能组卷生成试题。',
     hasRubric: true,
     hasStarterCode: false,
@@ -132,7 +142,7 @@ function Toast({ message, type, onDismiss }: ToastProps) {
         aria-label="关闭提示"
         className="ml-2 opacity-80 hover:opacity-100"
       >
-        ✕
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </motion.div>
   )
@@ -274,7 +284,7 @@ function VideoConfigFields({ videoUrl, onVideoUrlChange, disabled, courseId }: V
                   className="rounded p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
                   aria-label="关闭上传面板"
                 >
-                  ✕
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
               {/* Panel body */}
@@ -454,6 +464,10 @@ interface FormState {
   examPassingScore: number
   submitting: boolean
   error: string | null
+  /** null = all sections, sectionId = specific section, 'custom' = custom student list */
+  targetMode: 'all' | string | 'custom'
+  targetExpanded: boolean
+  customStudentIds: Set<string>
 }
 
 // ── Bulk CSV/JSON import ────────────────────────────────────────────────────
@@ -663,6 +677,54 @@ function BulkImportPanel({ courseId, onImportComplete }: BulkImportPanelProps) {
   )
 }
 
+// ── Target Radio Card — G-web-ux.md §2.4 ──────────────────────────────────
+
+function TargetRadioCard({
+  id,
+  label,
+  description,
+  selected,
+  onSelect,
+  disabled,
+}: {
+  id: string
+  label: string
+  description: string
+  selected: boolean
+  onSelect: () => void
+  disabled: boolean
+}) {
+  return (
+    <button
+      type="button"
+      id={id}
+      role="radio"
+      aria-checked={selected}
+      onClick={onSelect}
+      disabled={disabled}
+      className={[
+        'w-full flex items-center gap-3 rounded-lg border-2 px-4 py-3 text-left transition-colors',
+        selected
+          ? 'border-blue-500 bg-blue-50'
+          : 'border-neutral-200 bg-white hover:border-neutral-300',
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
+      ].join(' ')}
+    >
+      <span
+        className={[
+          'h-4 w-4 shrink-0 rounded-full border-2 transition-colors',
+          selected ? 'border-blue-600 bg-blue-600' : 'border-neutral-300 bg-white',
+        ].join(' ')}
+        aria-hidden="true"
+      />
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-medium text-neutral-800">{label}</span>
+      </span>
+      <span className="shrink-0 text-xs text-neutral-400">{description}</span>
+    </button>
+  )
+}
+
 // ── Main page ──────────────────────────────────────────────────────────────
 
 function NewTaskPageInner() {
@@ -675,6 +737,10 @@ function NewTaskPageInner() {
 
   const [courses, setCourses] = useState<Course[]>([])
   const [coursesLoading, setCoursesLoading] = useState(true)
+  const [sections, setSections] = useState<Section[]>([])
+  const [sectionStudents, setSectionStudents] = useState<SectionStudent[]>([])
+  const [studentSearch, setStudentSearch] = useState('')
+  const [studentSectionFilter, setStudentSectionFilter] = useState<string | null>(null)
 
   const [form, setForm] = useState<FormState>({
     courseId: initialCourseId,
@@ -694,6 +760,9 @@ function NewTaskPageInner() {
     examPassingScore: 60,
     submitting: false,
     error: null,
+    targetMode: 'all',
+    targetExpanded: false,
+    customStudentIds: new Set<string>(),
   })
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
@@ -718,6 +787,35 @@ function NewTaskPageInner() {
       .finally(() => setCoursesLoading(false))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
+
+  // Load sections when courseId changes (for "发布给" selector)
+  useEffect(() => {
+    if (!form.courseId) { setSections([]); setSectionStudents([]); return }
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await lmsApi.getSections(form.courseId, { page_size: 20 })
+        if (cancelled) return
+        const secs = res.data ?? []
+        setSections(secs)
+        // Load all students across sections for custom picker
+        if (secs.length > 0) {
+          const all = await Promise.allSettled(
+            secs.map((s) => lmsApi.getSectionStudents(s.section_id, { page_size: 200 }))
+          )
+          if (cancelled) return
+          const merged: SectionStudent[] = []
+          for (const r of all) {
+            if (r.status === 'fulfilled') merged.push(...r.value.data)
+          }
+          setSectionStudents(merged)
+        }
+      } catch {
+        // Non-fatal
+      }
+    })()
+    return () => { cancelled = true }
+  }, [form.courseId])
 
   const cfg = TASK_TYPE_CONFIG[form.type]
   const tweenTransition = prefersReduced ? { duration: 0 } : { type: 'tween' as const, duration: 0.2, ease: 'easeOut' as const }
@@ -772,6 +870,12 @@ function NewTaskPageInner() {
         deadline: form.deadline ? new Date(form.deadline).toISOString() : null,
         rubric_md: cfg.hasRubric && form.rubricMd ? form.rubricMd : null,
         submission_config: submissionConfig,
+        // Differentiated publishing
+        ...(form.targetMode !== 'all' && form.targetMode !== 'custom'
+          ? { section_ids: [form.targetMode] }
+          : form.targetMode === 'custom' && form.customStudentIds.size > 0
+          ? { student_ids: Array.from(form.customStudentIds) }
+          : {}),
       }
       await lmsApi.createTask(body)
       setToast({ message: '任务已创建', type: 'success' })
@@ -916,7 +1020,7 @@ function NewTaskPageInner() {
                     form.submitting ? 'opacity-50 cursor-not-allowed' : '',
                   ].join(' ')}
                 >
-                  <span className="text-xl" aria-hidden="true">{tcfg.emoji}</span>
+                  <tcfg.Icon className="h-5 w-5" aria-hidden="true" />
                   <span className={`text-sm font-semibold ${selected ? 'text-orange-700' : 'text-neutral-800'}`}>
                     {tcfg.label}
                   </span>
@@ -983,6 +1087,176 @@ function NewTaskPageInner() {
             <p className="mt-0.5 text-xs text-neutral-400">不设截止时间则学生可随时提交</p>
           </div>
         </section>
+
+        {/* ── Section 3.5: 发布给 — G-web-ux.md §2.4 Radio card + custom student picker ── */}
+        {sections.length > 0 && (
+          <section className="rounded-lg border bg-white p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-neutral-700">发布给</h2>
+
+            {/* Radio card group */}
+            <div role="radiogroup" aria-label="发布目标" className="space-y-2">
+              {/* 所有班级 */}
+              <TargetRadioCard
+                id="target-all"
+                label="所有班级（默认）"
+                description={`共 ${sectionStudents.length} 名学生`}
+                selected={form.targetMode === 'all'}
+                onSelect={() => { update('targetMode', 'all'); update('targetExpanded', false) }}
+                disabled={form.submitting}
+              />
+
+              {/* Per-section options */}
+              {sections.map((sec) => (
+                <TargetRadioCard
+                  key={sec.section_id}
+                  id={`target-${sec.section_id}`}
+                  label={`仅 ${sec.section_code}`}
+                  description={`${sec.current_enrollment} 名学生`}
+                  selected={form.targetMode === sec.section_id}
+                  onSelect={() => { update('targetMode', sec.section_id); update('targetExpanded', false) }}
+                  disabled={form.submitting}
+                />
+              ))}
+
+              {/* 自定义 */}
+              <TargetRadioCard
+                id="target-custom"
+                label="自定义"
+                description={form.targetMode === 'custom' && form.customStudentIds.size > 0
+                  ? `已选 ${form.customStudentIds.size} 名学生`
+                  : '手动选择特定学生'}
+                selected={form.targetMode === 'custom'}
+                onSelect={() => { update('targetMode', 'custom'); update('targetExpanded', true) }}
+                disabled={form.submitting}
+              />
+            </div>
+
+            {/* Custom student picker — expands when 自定义 selected */}
+            <AnimatePresence>
+              {form.targetMode === 'custom' && (
+                <motion.div
+                  key="custom-picker"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ type: 'tween', duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="rounded-lg border border-neutral-200 p-3 space-y-2 mt-1">
+                    {/* Search + section filter */}
+                    <div className="flex gap-2 flex-wrap">
+                      <input
+                        type="search"
+                        value={studentSearch}
+                        onChange={(e) => setStudentSearch(e.target.value)}
+                        placeholder="搜索学生姓名或学号"
+                        className="flex-1 min-w-[180px] rounded border border-neutral-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      />
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setStudentSectionFilter(null)}
+                          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${studentSectionFilter === null ? 'bg-orange-100 text-orange-700' : 'text-neutral-500 hover:bg-neutral-100'}`}
+                        >
+                          全部 {sectionStudents.length}人
+                        </button>
+                        {sections.map((sec) => {
+                          const cnt = sectionStudents.filter((s) => s.section_id === sec.section_id).length
+                          return (
+                            <button
+                              key={sec.section_id}
+                              type="button"
+                              onClick={() => setStudentSectionFilter(sec.section_id)}
+                              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${studentSectionFilter === sec.section_id ? 'bg-orange-100 text-orange-700' : 'text-neutral-500 hover:bg-neutral-100'}`}
+                            >
+                              {sec.section_code} {cnt}人
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Student list */}
+                    <div className="max-h-48 overflow-y-auto divide-y divide-neutral-100">
+                      {sectionStudents
+                        .filter((s) => {
+                          const nameMatch = !studentSearch || (s.real_name ?? '').includes(studentSearch) || (s.student_number ?? '').includes(studentSearch)
+                          const secMatch = !studentSectionFilter || s.section_id === studentSectionFilter
+                          return nameMatch && secMatch
+                        })
+                        .map((s) => {
+                          const checked = form.customStudentIds.has(s.student_id)
+                          const sectionCode = sections.find((sec) => sec.section_id === s.section_id)?.section_code
+                          return (
+                            <label
+                              key={s.student_id}
+                              className="flex items-center gap-2.5 py-1.5 px-1 cursor-pointer hover:bg-neutral-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = new Set(form.customStudentIds)
+                                  if (e.target.checked) next.add(s.student_id)
+                                  else next.delete(s.student_id)
+                                  update('customStudentIds', next)
+                                }}
+                                className="rounded border-neutral-300 text-orange-500 focus:ring-orange-500"
+                              />
+                              <span className="flex-1 text-xs text-neutral-800 truncate">
+                                {s.real_name ?? s.student_id}
+                              </span>
+                              {sectionCode && (
+                                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] bg-neutral-100 text-neutral-500">{sectionCode}</span>
+                              )}
+                              {s.student_number && (
+                                <span className="shrink-0 text-[10px] text-neutral-400 tabular-nums">{s.student_number}</span>
+                              )}
+                            </label>
+                          )
+                        })}
+                    </div>
+
+                    {/* Bottom preview + controls */}
+                    <div className="flex items-center justify-between pt-1 border-t border-neutral-100">
+                      <span className="text-xs text-neutral-500">
+                        {form.customStudentIds.size > 0
+                          ? `将发给：${form.customStudentIds.size} 名学生`
+                          : '尚未选择学生'}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {studentSectionFilter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = new Set(form.customStudentIds)
+                              sectionStudents
+                                .filter((s) => s.section_id === studentSectionFilter)
+                                .forEach((s) => next.add(s.student_id))
+                              update('customStudentIds', next)
+                            }}
+                            className="text-xs text-orange-600 hover:underline"
+                          >
+                            全选当前班级
+                          </button>
+                        )}
+                        {form.customStudentIds.size > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => update('customStudentIds', new Set<string>())}
+                            className="text-xs text-neutral-400 hover:text-neutral-600"
+                          >
+                            清除选择
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        )}
 
         {/* ── Section 4: Task description ── */}
         <section className="rounded-lg border bg-white p-5 space-y-3">

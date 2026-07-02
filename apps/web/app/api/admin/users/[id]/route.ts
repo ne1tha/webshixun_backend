@@ -15,7 +15,7 @@ export async function GET(
 ): Promise<NextResponse> {
   const token = await getAccessToken()
   if (!token) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: '无权限执行此操作' }, { status: 401 })
   }
 
   const { id } = await params
@@ -31,7 +31,7 @@ export async function GET(
       headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
     })
   } catch {
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
+    return NextResponse.json({ error: '服务暂时不可用，请稍后重试' }, { status: 502 })
   }
 }
 
@@ -41,7 +41,7 @@ export async function DELETE(
 ): Promise<NextResponse> {
   const token = await getAccessToken()
   if (!token) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: '无权限执行此操作' }, { status: 401 })
   }
 
   const { id } = await params
@@ -57,6 +57,6 @@ export async function DELETE(
       headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
     })
   } catch {
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
+    return NextResponse.json({ error: '服务暂时不可用，请稍后重试' }, { status: 502 })
   }
 }

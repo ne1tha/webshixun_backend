@@ -6,19 +6,20 @@ import type {
   NodeProposalCreate,
   ProposalReviewRequest,
 } from '../types/community'
+import { throwApiError } from '../utils/apiErrors'
 
 const BASE = '/api/community'
 const DISC = '/api/discussion'
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, { credentials: 'include', ...init })
-  if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+  if (!res.ok) throwApiError(res.status)
   return res.json() as Promise<T>
 }
 
 async function discReq<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(DISC + path, { credentials: 'include', ...init })
-  if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+  if (!res.ok) throwApiError(res.status)
   return res.json() as Promise<T>
 }
 

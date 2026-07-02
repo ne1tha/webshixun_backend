@@ -52,6 +52,17 @@ export interface Task {
    * When present, used for precise KC-based filtering; absent = fall back to title match.
    */
   kc_ids?: string[]
+  /**
+   * Section assignments for differentiated publishing.
+   * null/undefined = published to all sections.
+   * Array of section IDs = published only to those sections.
+   */
+  section_assignments?: Array<{ section_id: string; section_code: string }> | null
+  /**
+   * Whether this task requires group collaboration.
+   * When true, students should be assigned to a learning group before starting.
+   */
+  requires_group?: boolean
 }
 
 // list_submissions returns a custom dict with submission_id (not id)
@@ -365,6 +376,10 @@ export interface StudentGradeSummary {
   band: ScoreBand
   /** ISO timestamp of most recent submission */
   last_activity: string | null
+  /** Attendance rate in [0, 1] — from section enrollment data */
+  attendance_rate: number | null
+  /** True when teacher has marked this student as exam-banned */
+  is_exam_banned: boolean
 }
 
 // ── Exam grading delegation ────────────────────────────────────────────────
@@ -483,4 +498,347 @@ export interface ExamReflectionResponse {
   reflection_id: string
   /** Knowledge concept IDs where student showed weakness */
   weak_kc_ids: string[]
+}
+
+// ── Section / Student roster types (E package) ────────────────────────────
+
+export interface ScheduleSlot {
+  day_of_week: number
+  start_time: string
+  end_time: string
+  location?: string
+}
+
+export interface Section {
+  section_id: string
+  course_id: string
+  course_name?: string
+  section_code: string
+  teacher_id?: string
+  teacher_name?: string
+  semester?: string
+  /** Physical classroom / location label */
+  classroom?: string
+  /** Alias used by Settings tab */
+  location?: string
+  schedule?: ScheduleSlot[]
+  max_enrollment: number
+  current_enrollment: number
+  waitlist_count?: number
+  /** True when the waitlist is also full (no more waitlist spots) */
+  waitlist_full?: boolean
+  attendance_threshold?: number
+  /** ISO-8601 — when the enrollment window opens */
+  enrollment_start?: string
+  /** ISO-8601 — when the enrollment window closes */
+  enrollment_end?: string
+  status?: 'active' | 'archived' | 'draft' | 'closed' | 'cancelled' | 'open' | 'completed'
+  created_at?: string
+}
+
+export interface SectionListResponse {
+  data: Section[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface SectionStudent {
+  student_id: string
+  student_number: string | null
+  real_name: string | null
+  email?: string
+  section_id?: string
+  attendance_rate: number
+  enrolled_at?: string
+  /** True when the student is prohibited from taking exams due to attendance */
+  is_exam_banned?: boolean
+  /** Teacher-assigned final score for the section */
+  final_score?: number | null
+}
+
+export interface SectionStudentsResponse {
+  data: SectionStudent[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export type AttendanceSessionStatus = 'open' | 'closed'
+
+export interface SectionAttendanceSession {
+  attendance_session_id: string
+  section_id: string
+  title: string
+  check_in_code?: string
+  check_in_method: 'code' | 'qr' | 'gps'
+  status: AttendanceSessionStatus
+  opens_at: string
+  closes_at?: string
+  present_count?: number
+  absent_count?: number
+  late_count?: number
+  excused_count?: number
+}
+
+export interface AttendanceSessionListResponse {
+  data: SectionAttendanceSession[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export type AttendanceRecordStatus = 'present' | 'absent' | 'late' | 'excused'
+
+export interface AttendanceRecord {
+  record_id: string
+  student_id: string
+  student_number: string
+  real_name: string
+  status: AttendanceRecordStatus
+  checked_in_at: string | null
+  note: string | null
+}
+
+export interface AttendanceRecordsResponse {
+  data: AttendanceRecord[]
+  total: number
+  absent_count: number
+  page: number
+  page_size: number
+}
+
+export interface SectionSummary {
+  section_id: string
+  section_code: string
+  current_enrollment: number
+}
+
+// ── Student attendance page types ─────────────────────────────────────────
+
+export type StudentAttendanceStatus = 'present' | 'absent' | 'late' | 'excused' | 'amendment_pending'
+
+export interface StudentAttendanceRecord {
+  record_id: string
+  attendance_session_id: string
+  session_date: string
+  session_date_iso: string
+  week_number: number
+  lesson_number: number
+  status: StudentAttendanceStatus
+  is_excused: boolean
+  amendment_submitted_at: string | null
+  amendment_reason: string | null
+  amendment_approved: boolean | null
+  amendment_rejection_reason: string | null
+}
+
+export interface StudentAttendanceSummary {
+  enrollment_id: string
+  course_id: string
+  section_id: string
+  course_name: string
+  section_name: string
+  attendance_rate: number
+  is_exam_banned: boolean
+  attendance_threshold: number
+  present_count: number
+  absent_count: number
+  late_count: number
+  excused_count: number
+  total_sessions: number
+  records: StudentAttendanceRecord[]
+}
+
+export interface AttendanceSummary {
+  enrollment_id: string
+  present_count: number
+  absent_count: number
+  late_count: number
+  excused_count: number
+  total_sessions: number
+  attendance_rate: number
+  is_exam_banned: boolean
+}
+
+// ── Enrollment types ──────────────────────────────────────────────────────
+
+export interface StudentCourseEnrollment {
+  enrollment_id: string
+  section_id: string
+  course_id: string
+  section_code: string
+  section_name?: string
+  teacher_name: string | null
+  classroom: string | null
+  schedule: ScheduleSlot[]
+  status: 'enrolled' | 'dropped' | 'waitlisted' | 'withdrawn' | 'completed'
+  attendance_rate: number
+  is_exam_banned: boolean
+  waitlist_position: number | null
+  waitlist_eta_days: number | null
+  enrolled_at: string
+}
+
+export interface StudentEnrollmentsResponse {
+  data: StudentCourseEnrollment[]
+  total: number
+}
+
+export interface SectionEnrollResult {
+  enrollment_id: string
+  section_id: string
+  status: string
+  waitlist_position?: number
+  /** ISO-8601 enrollment timestamp, present when status is 'enrolled' */
+  enrolled_at?: string
+}
+
+export interface ChangeSectionResult {
+  enrollment_id: string
+  new_section_id: string
+  status: string
+  /** ISO-8601 enrollment timestamp after section change */
+  enrolled_at?: string
+}
+
+export interface CancelWaitlistResult {
+  cancelled: boolean
+}
+
+export interface AmendmentRequestResult {
+  amendment_id: string
+  session_id: string
+  record_id: string
+  submitted_at: string
+}
+
+/**
+ * Pending amendment (leave-request) from a student, visible to teacher.
+ * Returned by GET /attendance-sessions/{id}/amendments
+ */
+export interface PendingAmendment {
+  amendment_id: string
+  record_id: string
+  attendance_session_id: string
+  student_id: string
+  student_name: string
+  student_number: string
+  session_title: string
+  session_date: string
+  reason: string
+  attachment_url: string | null
+  submitted_at: string
+  status: 'pending' | 'approved' | 'rejected'
+}
+
+export interface AmendmentReviewPayload {
+  action: 'approve' | 'reject'
+  comment?: string
+}
+
+export interface AmendmentReviewResult {
+  amendment_id: string
+  status: 'approved' | 'rejected'
+  reviewed_at: string
+}
+
+export interface BatchAmendmentReviewPayload {
+  actions: Array<{ amendment_id: string; action: 'approve' | 'reject'; comment?: string }>
+}
+
+export interface BatchAmendmentReviewResult {
+  processed: number
+  errors: Array<{ amendment_id: string; error: string }>
+}
+
+// ── Practice set (推送专项练习) ────────────────────────────────────────────
+
+export interface CreatePracticeSetPayload {
+  section_id: string
+  kc_id: string
+  question_count: number
+  /** ISO datetime */
+  deadline: string
+}
+
+export interface CreatePracticeSetResult {
+  practice_set_id: string
+  status: 'created' | 'partial' | 'failed'
+  questions_count: number
+  available_count?: number
+}
+
+// ── KC Mastery (knowledge graph teacher sidebar) ───────────────────────────
+
+export type KcMasteryLevel = 'not_started' | 'practicing' | 'proficient' | 'mastered'
+
+export interface KcStudentMasteryRow {
+  student_id: string
+  student_name: string
+  student_number?: string
+  mastery_level: KcMasteryLevel
+  mastery_score: number
+  last_practiced_at: string | null
+}
+
+export interface KcSectionMastery {
+  kc_id: string
+  kc_name: string
+  section_id: string
+  total_students: number
+  mastered_count: number
+  proficient_count: number
+  practicing_count: number
+  not_started_count: number
+  average_mastery_score: number
+  students: KcStudentMasteryRow[]
+}
+
+export interface PushKcPracticePayload {
+  question_count: number
+  deadline_hours?: number
+}
+
+export interface PushKcPracticeResult {
+  task_id: string
+  pushed_to_count: number
+  question_count: number
+}
+
+// ── Groups ─────────────────────────────────────────────────────────────────────
+
+export interface Group {
+  id: string
+  section_id: string
+  name: string
+  description?: string | null
+  created_by_id: string
+  creation_mode: 'manual' | 'random' | 'student_formed'
+  status: 'pending_approval' | 'active' | 'disbanded'
+  group_type: 'permanent' | 'task_scoped'
+  task_id?: string | null
+  max_members: number
+  current_members: number
+  created_at: string
+}
+
+export interface GroupMember {
+  id: string
+  group_id: string
+  student_id: string
+  real_name?: string | null
+  student_number?: string | null
+  role: 'leader' | 'member'
+  status: 'active' | 'left' | 'removed'
+  joined_at: string
+}
+
+export interface GroupWithMembers extends Group {
+  members: GroupMember[]
+}
+
+export interface GroupListResponse {
+  data: GroupWithMembers[]
+  total: number
 }

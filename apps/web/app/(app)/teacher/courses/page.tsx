@@ -347,9 +347,10 @@ interface CourseCardProps {
   onPublish: (course: Course) => void
   onToast: (message: string, type: ToastType) => void
   reduced: boolean | null
+  sectionStats?: { count: number; students: number } | undefined
 }
 
-function CourseCard({ course, onEdit, onPublish, reduced }: Omit<CourseCardProps, 'onToast'>) {
+function CourseCard({ course, onEdit, onPublish, reduced, sectionStats }: Omit<CourseCardProps, 'onToast'>) {
   const createdDate = formatAbsolute(course.created_at)
 
   return (
@@ -364,7 +365,14 @@ function CourseCard({ course, onEdit, onPublish, reduced }: Omit<CourseCardProps
         <h2 className="text-base font-semibold text-slate-900 leading-snug">{course.name}</h2>
         <StatusBadge status={course.status} />
       </div>
-      <p className="text-xs text-slate-400 mb-4">创建于 {createdDate}</p>
+      <p className="text-xs text-slate-400 mb-1">创建于 {createdDate}</p>
+      {/* G-web-ux.md §2.3: section count + student count */}
+      {sectionStats !== undefined && (
+        <p className="text-xs text-slate-500 mb-4">
+          已开设 {sectionStats.count} 个班级（共 {sectionStats.students} 名学生）
+        </p>
+      )}
+      {sectionStats === undefined && <div className="mb-4" />}
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => onEdit(course)}
@@ -372,6 +380,12 @@ function CourseCard({ course, onEdit, onPublish, reduced }: Omit<CourseCardProps
         >
           编辑课程
         </button>
+        <Link
+          href={`/teacher/courses/${encodeURIComponent(course.id)}/sections`}
+          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
+        >
+          管理班级
+        </Link>
         <Link
           href={`/teacher/courses/${encodeURIComponent(course.id)}/materials`}
           className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
@@ -415,6 +429,8 @@ export default function TeacherCoursesPage() {
   const [editTarget, setEditTarget] = useState<EditState | null>(null)
   const [publishTarget, setPublishTarget] = useState<Course | null>(null)
   const [toasts, setToasts] = useState<ToastState[]>([])
+  // G-web-ux.md §2.3: section stats per course (section count + total students)
+  const [sectionStats, setSectionStats] = useState<Map<string, { count: number; students: number }>>(new Map())
 
   const addToast = useCallback((message: string, type: ToastType) => {
     const id = ++toastCounter
@@ -439,6 +455,22 @@ export default function TeacherCoursesPage() {
           ? all.filter((c) => c.teacher_id === user.id)
           : all
         setCourses(mine)
+        // Load section stats for all courses in parallel (non-blocking)
+        void Promise.allSettled(mine.map((c) => lmsApi.getSections(c.id))).then((results) => {
+          if (cancelled) return
+          const stats = new Map<string, { count: number; students: number }>()
+          mine.forEach((c, i) => {
+            const r = results[i]!
+            if (r.status === 'fulfilled') {
+              const secs = r.value.data ?? []
+              stats.set(c.id, {
+                count: secs.length,
+                students: secs.reduce((sum, s) => sum + (s.current_enrollment ?? 0), 0),
+              })
+            }
+          })
+          setSectionStats(stats)
+        })
       })
       .catch(() => {
         if (cancelled) return
@@ -564,6 +596,7 @@ export default function TeacherCoursesPage() {
                   onEdit={handleEdit}
                   onPublish={setPublishTarget}
                   reduced={reduced}
+                  {...(sectionStats.has(course.id) ? { sectionStats: sectionStats.get(course.id)! } : {})}
                 />
               ))}
             </AnimatePresence>

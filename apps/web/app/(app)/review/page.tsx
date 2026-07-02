@@ -65,7 +65,7 @@ export default function ReviewPage() {
 
     // User is not logged in — redirect to login
     if (!user) {
-      router.replace('/login')
+      router.replace('/auth/login')
       return
     }
 

@@ -142,9 +142,14 @@ function TwoFAVerifyForm() {
         }
         router.push(destination);
       } else {
-        const data = await res.json().catch(() => ({})) as { detail?: string };
+        await res.json().catch(() => ({}));
+        const TFA_ERROR_MAP: Record<number, string> = {
+          400: "验证码不正确，请重试",
+          401: "验证码已过期，请重新获取",
+          429: "尝试次数过多，请稍后再试",
+        };
         setHasError(true);
-        setErrorMsg(data.detail ?? "验证码不正确，请重试");
+        setErrorMsg(TFA_ERROR_MAP[res.status] ?? "验证码不正确，请重试");
         triggerShake();
         if (mode === "totp") {
           setDigits(Array(OTP_LENGTH).fill(""));

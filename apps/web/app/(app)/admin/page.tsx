@@ -220,8 +220,13 @@ function EditRoleModal({ user, onClose, onUpdated }: EditRoleModalProps) {
         body: JSON.stringify({ role }),
       })
       if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { detail?: string }
-        throw new Error(data.detail ?? '操作失败')
+        await res.json().catch(() => ({}))
+        const ROLE_ERROR_MAP: Record<number, string> = {
+          403: '权限不足，无法修改该用户角色',
+          404: '用户不存在，请刷新后重试',
+          422: '角色值无效，请检查输入',
+        }
+        throw new Error(ROLE_ERROR_MAP[res.status] ?? '角色修改失败，请稍后重试')
       }
       onUpdated()
       onClose()
@@ -419,8 +424,13 @@ function AddUserModal({ onClose, onCreated }: AddUserModalProps) {
         body: JSON.stringify({ ...form, send_verification_email: sendEmail }),
       })
       if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { detail?: string }
-        throw new Error(data.detail ?? '创建失败')
+        await res.json().catch(() => ({}))
+        const CREATE_ERROR_MAP: Record<number, string> = {
+          400: '输入信息有误，请检查后重试',
+          409: '该邮箱已被注册，请使用其他邮箱',
+          422: '请求格式有误，请检查所填信息是否完整',
+        }
+        throw new Error(CREATE_ERROR_MAP[res.status] ?? '用户创建失败，请稍后重试')
       }
       onCreated()
       onClose()

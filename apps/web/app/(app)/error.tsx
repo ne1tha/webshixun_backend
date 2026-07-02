@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
+import { AlertTriangle } from 'lucide-react'
 
 // System-initiated fade — tween, not spring
 const TWEEN = { type: 'tween', duration: 0.22, ease: 'easeOut' } as const
@@ -15,11 +16,6 @@ interface AppErrorProps {
 export default function AppError({ error, reset }: AppErrorProps) {
   const router = useRouter()
 
-  const message =
-    error.message && error.message.length < 200
-      ? error.message
-      : '服务暂时异常，请稍后重试'
-
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -28,21 +24,17 @@ export default function AppError({ error, reset }: AppErrorProps) {
       className="flex min-h-[60vh] items-center justify-center p-6"
     >
       <div className="w-full max-w-sm rounded-xl border bg-white p-8 shadow-sm text-center space-y-5">
-        {/* Warning icon */}
         <div className="flex justify-center">
-          <span
-            className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-3xl"
-            aria-hidden="true"
-          >
-            ⚠
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600" aria-hidden="true">
+            <AlertTriangle className="h-7 w-7" />
           </span>
         </div>
 
         <div className="space-y-1">
           <h2 className="text-base font-semibold text-gray-900">服务器也需要休息</h2>
-          <p className="text-sm text-gray-500">（我们正在全力修复，请稍候）</p>
-          {message !== '服务暂时异常，请稍后重试' && (
-            <p className="mt-1 text-xs text-gray-400 font-mono break-all">{message}</p>
+          <p className="text-sm text-gray-500">我们正在全力修复，请稍候</p>
+          {error.digest && (
+            <p className="mt-1 text-xs text-gray-400">错误参考码：{error.digest}</p>
           )}
         </div>
 

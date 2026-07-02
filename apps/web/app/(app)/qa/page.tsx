@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { X } from 'lucide-react'
 import { ChatWebSocket, type WsStatus } from '@/lib/ws/ChatWebSocket'
 import { MessageBubble, type Message } from '@/components/qa/MessageBubble'
 import { ChatInput } from '@/components/qa/ChatInput'
@@ -11,6 +12,7 @@ import type { Source } from '@/components/qa/SourceCard'
 import { lmsApi } from '@/lib/api/lms'
 import type { Course, Task } from '@/lib/types/lms'
 import { formatAbsolute } from '@/lib/utils/date'
+import { QaClassContextBadge } from '@/components/ai/QaClassContext'
 
 const SENTENCE_END = /[。？！.?!]/
 const SS_MESSAGES_KEY = 'qa_messages'
@@ -585,7 +587,16 @@ export default function QAPage() {
   return (
     <section className="flex h-full flex-col">
       <div className="mb-3 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-gray-900">智能问答</h1>
+        <div className="flex items-center">
+          <h1 className="text-xl font-bold text-gray-900">智能问答</h1>
+          {/* §4.6 班级上下文指示器 — 显示当前问答对应的课程/班级 */}
+          {courses.length > 0 && (() => {
+            const course = courses.find((c) => c.id === selectedCourseId) ?? courses[0]
+            const label = course ? course.name : ''
+            const connected = isOnline && (wsStatus === 'open' || useSseFallback)
+            return label ? <QaClassContextBadge label={label} connected={connected} /> : null
+          })()}
+        </div>
         {/* Export conversation — only shown when there are completed messages */}
         {messages.some((m) => !m.streaming) && (
           <button
@@ -793,7 +804,7 @@ export default function QAPage() {
                 className="shrink-0 text-amber-500 hover:text-amber-700 focus:outline-none"
                 aria-label="关闭代码引用提示"
               >
-                ✕
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           )}

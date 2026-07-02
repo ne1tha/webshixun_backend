@@ -2,12 +2,15 @@
 import { use, useEffect, useRef, useState, useCallback } from 'react'
 import dynamic from 'next/dynamic'
 import { motion, AnimatePresence } from 'framer-motion'
+import { X, Loader2, Send } from 'lucide-react'
 import { kgApi } from '@/lib/api/kg'
 import { nodeProposalApi } from '@/lib/api/community'
+import { lmsApi } from '@/lib/api/lms'
 import { transformKGResponse, type G6GraphData } from '@/lib/kg/transform'
 import { useGraphFilterStore } from '@/lib/store/graphFilterStore'
 import { useUserStore } from '@/lib/store/userStore'
 import type { KgGraph, KgNodeDetail } from '@/lib/types/kg'
+import type { Section } from '@/lib/types/lms'
 import type {
   NodeProposalSummary,
   NodeProposalCreate,
@@ -16,6 +19,7 @@ import type {
 import type { GraphHandle } from '@/components/kg/GraphCanvas'
 import LayoutToggle from '@/components/kg/LayoutToggle'
 import NodeDrawer from '@/components/kg/NodeDrawer'
+import SectionSwitcher from '@/components/sections/SectionSwitcher'
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -462,6 +466,155 @@ function ProposalsReviewPanel({ courseId: _courseId, proposals, onClose, onRevie
   )
 }
 
+// ── Teacher node drawer — "推送专项练习" ─────────────────────────────────────
+// Shown when a teacher (outside edit mode) clicks a knowledge-concept node.
+// Replaces the student-facing NodeDrawer for teacher role.
+// Design source: E2-teacher-flow.md §场景5 知识图谱; G-web-ux.md §4.2.
+
+interface TeacherNodeDrawerProps {
+  node: KgNodeDetail
+  sections: Section[]
+  courseId: string
+  onClose: () => void
+}
+
+function TeacherNodeDrawer({ node, sections, courseId, onClose }: TeacherNodeDrawerProps) {
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null)
+  const [pushState, setPushState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const mastery = node.mastery_prob
+  const masteryLabel = mastery === null ? '未评估'
+    : mastery < 0.4 ? '待加强'
+    : mastery < 0.7 ? '进行中'
+    : '已掌握'
+  const masteryColor = mastery === null ? 'bg-gray-200 text-gray-500'
+    : mastery < 0.4 ? 'bg-red-200 text-red-700'
+    : mastery < 0.7 ? 'bg-amber-200 text-amber-700'
+    : 'bg-green-200 text-green-700'
+
+  async function handlePushPractice() {
+    if (pushState === 'loading') return
+    setPushState('loading')
+    setErrorMsg(null)
+    try {
+      // POST /tasks/new with pre-filled KC association — navigates to task creation page.
+      // Direct push to section not yet available via API; we route to task creation with
+      // kc_id + section_id pre-filled so teacher can confirm before publishing.
+      const params = new URLSearchParams({
+        kc_id: node.id,
+        kc_name: node.description ?? '',
+        ...(selectedSectionId ? { section_id: selectedSectionId } : {}),
+        ...(courseId ? { course_id: courseId } : {}),
+      })
+      // Navigate to task creation page with pre-filled context
+      window.location.href = `/teacher/tasks/new?${params.toString()}`
+    } catch {
+      setPushState('error')
+      setErrorMsg('操作失败，请重试')
+    }
+  }
+
+  const isLowMastery = mastery !== null && mastery < 0.6
+
+  return (
+    <motion.aside
+      initial={{ x: 320, opacity: 0 }}
+      animate={{ x: 0, opacity: 1 }}
+      exit={{ x: 320, opacity: 0 }}
+      transition={{ type: 'tween', ease: [0, 0, 0.2, 1], duration: 0.22 }}
+      className="absolute right-0 top-0 bottom-0 z-20 flex flex-col bg-white border-l border-gray-200"
+      style={{ width: 320 }}
+      aria-label="知识点详情（教师视图）"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-gray-200 px-4 shrink-0" style={{ height: 48 }}>
+        <span className="text-sm font-semibold text-gray-900 truncate">{node.description ?? '知识点'}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex items-center justify-center rounded text-gray-400 hover:text-gray-700 transition-colors ml-2 shrink-0"
+          style={{ width: 32, height: 32 }}
+          aria-label="关闭"
+        >
+          <X size={16} aria-hidden />
+        </button>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        {/* Mastery indicator */}
+        <div>
+          <p className="text-xs text-gray-500 mb-1">班级平均掌握度</p>
+          <span className={`inline-block rounded-sm px-2 py-0.5 text-xs font-medium ${masteryColor}`}>
+            {masteryLabel}
+            {mastery !== null && ` (${Math.round(mastery * 100)}%)`}
+          </span>
+          {isLowMastery && (
+            <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+              该知识点掌握度低于 60%，建议推送专项练习。
+            </p>
+          )}
+        </div>
+
+        {/* Section selector */}
+        {sections.length > 0 && (
+          <div>
+            <p className="text-xs font-medium text-gray-600 mb-2">推送到班级</p>
+            <SectionSwitcher
+              sections={sections}
+              value={selectedSectionId}
+              onChange={setSelectedSectionId}
+              courseId={courseId}
+            />
+            {selectedSectionId === null && (
+              <p className="mt-1 text-xs text-gray-400">不选择则推送到全部班级</p>
+            )}
+          </div>
+        )}
+
+        {/* Error */}
+        {errorMsg && (
+          <p role="alert" className="text-xs text-red-600">{errorMsg}</p>
+        )}
+
+        {/* Success */}
+        {pushState === 'success' && (
+          <p role="status" className="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-2 py-1.5">
+            专项练习已创建，正在跳转到任务编辑页…
+          </p>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="shrink-0 border-t border-gray-200 px-4 py-4">
+        <button
+          type="button"
+          onClick={handlePushPractice}
+          disabled={pushState === 'loading' || pushState === 'success'}
+          className="w-full flex items-center justify-center gap-2 rounded bg-orange-600 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:bg-gray-300 disabled:text-gray-400 transition-colors"
+          aria-label={`推送专项练习：${node.description ?? '知识点'}`}
+        >
+          {pushState === 'loading' ? (
+            <>
+              <Loader2 size={14} className="animate-spin" aria-hidden />
+              跳转中
+            </>
+          ) : (
+            <>
+              <Send size={14} aria-hidden />
+              推送专项练习
+            </>
+          )}
+        </button>
+        <p className="mt-2 text-xs text-gray-400 text-center">
+          将跳转至任务创建页，预填充该知识点和班级
+        </p>
+      </div>
+    </motion.aside>
+  )
+}
+
 // ── Main page ────────────────────────────────────────────────────────────────
 
 /** Undo toast displayed after publish action */
@@ -490,6 +643,12 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
   const [proposals, setProposals] = useState<NodeProposalSummary[]>([])
   const [proposalsLoading, setProposalsLoading] = useState(false)
   const [publishToast, setPublishToast] = useState<PublishToast | null>(null)
+  // G-web-ux.md §2.9: graphAreaLoading — skeleton only on graph area when section switches
+  const [graphAreaLoading, setGraphAreaLoading] = useState(false)
+
+  // Teacher: sections for SectionSwitcher + TeacherNodeDrawer
+  const [sections, setSections] = useState<Section[]>([])
+  const [teacherSelectedSectionId, setTeacherSelectedSectionId] = useState<string | null>(null)
 
   const layoutMode = useGraphFilterStore((s) => s.layoutMode)
   const bloomFilter = useGraphFilterStore((s) => s.bloomFilter)
@@ -500,6 +659,18 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
   const setViewMode = useGraphFilterStore((s) => s.setViewMode)
 
   const loading = fetchedCourseId !== courseId && error === null
+
+  // Fetch sections for teacher (needed for SectionSwitcher + TeacherNodeDrawer)
+  useEffect(() => {
+    if (!isTeacher) return
+    let cancelled = false
+    lmsApi.getSections(courseId)
+      .then((res) => {
+        if (!cancelled) setSections(res.data ?? [])
+      })
+      .catch(() => { /* non-fatal */ })
+    return () => { cancelled = true }
+  }, [courseId, isTeacher])
 
   // Fetch graph data
   useEffect(() => {
@@ -522,6 +693,33 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
       })
     return () => { cancelled = true }
   }, [courseId])
+
+  // G-web-ux.md §2.9: re-fetch graph with section_id when teacher switches section.
+  // Show graphAreaLoading skeleton only on the graph area, not the full page.
+  useEffect(() => {
+    if (!isTeacher || teacherSelectedSectionId === null) return
+    let cancelled = false
+    setGraphAreaLoading(true)
+    kgApi
+      .getGraph({ course_id: courseId, section_id: teacherSelectedSectionId })
+      .then((raw) => {
+        if (!cancelled) {
+          setError(null)
+          setGraphData(transformKGResponse(raw))
+          setRawNodes(raw.nodes)
+          setRawEdges(raw.edges)
+          setTotalNodes(raw.total_nodes)
+          setRecommendedNodeId(computeRecommendedNodeId(raw.nodes, raw.edges))
+        }
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message)
+      })
+      .finally(() => {
+        if (!cancelled) setGraphAreaLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [courseId, isTeacher, teacherSelectedSectionId])
 
   // Load proposals when teacher enters edit mode
   useEffect(() => {
@@ -711,6 +909,18 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
           aria-label="搜索知识点"
         />
 
+        {/* Teacher: SectionSwitcher — 班级切换器 (G-web-ux.md §2.6) */}
+        {isTeacher && sections.length > 0 && (
+          <div className="ml-1 pl-1 border-l border-neutral-200">
+            <SectionSwitcher
+              sections={sections}
+              value={teacherSelectedSectionId}
+              onChange={setTeacherSelectedSectionId}
+              courseId={courseId}
+            />
+          </div>
+        )}
+
         {/* Teacher edit mode controls */}
         {isTeacher && (
           <div className="flex items-center gap-1.5 ml-1 pl-1 border-l border-neutral-200">
@@ -858,6 +1068,15 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
             加载图谱…
           </div>
         )}
+        {/* G-web-ux.md §2.9: section switch skeleton — only covers graph area, not full page */}
+        {graphAreaLoading && !loading && (
+          <div className="absolute inset-0 z-10 bg-white/80 flex items-center justify-center" aria-live="polite" aria-label="切换班级，正在加载热力图数据…">
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-10 h-10 rounded-full border-2 border-orange-300 border-t-orange-600 animate-spin" aria-hidden="true" />
+              <span className="text-xs text-neutral-400">加载班级热力图…</span>
+            </div>
+          </div>
+        )}
         {error && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-red-500">
             {error}
@@ -903,14 +1122,27 @@ export default function KnowledgeGraphPage({ params }: { params: Promise<{ id: s
           />
         )}
 
-        {/* Student node drawer (only visible outside edit mode) */}
-        {selectedNode && !editMode && (
+        {/* Node drawer — student view (outside edit mode) */}
+        {selectedNode && !editMode && !isTeacher && (
           <NodeDrawer
             node={selectedNode}
             graphRef={graphRef}
             onClose={() => setSelectedNode(null)}
           />
         )}
+
+        {/* Teacher node drawer — "推送专项练习" (outside edit mode) */}
+        <AnimatePresence>
+          {selectedNode && !editMode && isTeacher && (
+            <TeacherNodeDrawer
+              key={selectedNode.id}
+              node={selectedNode}
+              sections={sections}
+              courseId={courseId}
+              onClose={() => setSelectedNode(null)}
+            />
+          )}
+        </AnimatePresence>
 
         {/* Teacher: Add node panel */}
         <AnimatePresence>

@@ -124,7 +124,7 @@ IMPLEMENT:
 
 2. In apps/web/app/(app)/teacher/tasks/new/page.tsx (or wherever TASK_TYPE_CONFIG is defined):
    Add 'exam' entry to TASK_TYPE_CONFIG:
-   exam: { label: '考试', emoji: '📋', description: '正式考试，限时作答，AI 辅助批改', hasRubric: true, hasStarterCode: false, descLabel: '考试说明' }
+   exam: { label: '考试', Icon: ClipboardList, description: '正式考试，限时作答，AI 辅助批改', hasRubric: true, hasStarterCode: false, descLabel: '考试说明' }
    Also add to TASK_TYPE_LABELS and TASK_TYPE_COLORS in apps/web/app/(app)/teacher/tasks/page.tsx
 
 3. In apps/web/app/(app)/tasks/page.tsx:
@@ -1158,4 +1158,3 @@ Fix all issues. Output: summary of each fix with file:line.`)
 }
 
 log(`Web goal1 workflow complete after ${auditRound} audit round(s).`)
-

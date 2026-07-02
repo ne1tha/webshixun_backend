@@ -3,6 +3,18 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import {
+  BookOpen,
+  ChartColumn,
+  FileSearch,
+  GraduationCap,
+  Home,
+  ListChecks,
+  Map,
+  MessageSquare,
+  Pencil,
+  type LucideIcon,
+} from 'lucide-react'
 import { lmsApi } from '@/lib/api/lms'
 import type { Course, Task } from '@/lib/types/lms'
 import {
@@ -20,7 +32,7 @@ import {
 type ResultItem =
   | { kind: 'course'; id: string; label: string; href: string; matches?: HighlightSegment[] }
   | { kind: 'task'; id: string; label: string; courseLabel: string; href: string; matches?: HighlightSegment[] }
-  | { kind: 'nav'; label: string; href: string; icon: string; matches?: HighlightSegment[] }
+  | { kind: 'nav'; label: string; href: string; icon: LucideIcon; matches?: HighlightSegment[] }
   | { kind: 'resource'; id: string; label: string; description?: string; href: string; matches?: HighlightSegment[] }
   | { kind: 'question'; id: string; label: string; href: string; matches?: HighlightSegment[] }
   | { kind: 'history'; query: string }
@@ -57,15 +69,15 @@ interface HotTopic {
 }
 
 const STATIC_NAV: LabeledResultItem[] = [
-  { kind: 'nav', label: '学习首页', href: '/dashboard', icon: '🏠' },
-  { kind: 'nav', label: '课程列表', href: '/courses', icon: '📚' },
-  { kind: 'nav', label: '我的任务', href: '/tasks', icon: '📝' },
-  { kind: 'nav', label: '知识图谱', href: '/knowledge-graph', icon: '🗺️' },
-  { kind: 'nav', label: '智能问答', href: '/qa', icon: '💬' },
-  { kind: 'nav', label: '教师看板', href: '/teacher/dashboard', icon: '👩‍🏫' },
-  { kind: 'nav', label: '任务批改', href: '/teacher/tasks', icon: '✏️' },
-  { kind: 'nav', label: '资源审核', href: '/teacher/resources/review', icon: '🔍' },
-  { kind: 'nav', label: '班级分析', href: '/dashboard/analytics', icon: '📊' },
+  { kind: 'nav', label: '学习首页', href: '/dashboard', icon: Home },
+  { kind: 'nav', label: '课程列表', href: '/courses', icon: BookOpen },
+  { kind: 'nav', label: '我的任务', href: '/tasks', icon: ListChecks },
+  { kind: 'nav', label: '知识图谱', href: '/knowledge-graph', icon: Map },
+  { kind: 'nav', label: '智能问答', href: '/qa', icon: MessageSquare },
+  { kind: 'nav', label: '教师看板', href: '/teacher/dashboard', icon: GraduationCap },
+  { kind: 'nav', label: '任务批改', href: '/teacher/tasks', icon: Pencil },
+  { kind: 'nav', label: '资源审核', href: '/teacher/resources/review', icon: FileSearch },
+  { kind: 'nav', label: '班级分析', href: '/dashboard/analytics', icon: ChartColumn },
 ]
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -669,7 +681,7 @@ export function GlobalSearchModal({ open, onClose }: Props) {
                           onClick={() => navigate(item.href, true, query)}
                         >
                           {item.kind === 'nav' && (
-                            <span className="text-base" aria-hidden="true">{item.icon}</span>
+                            <item.icon className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
                           )}
                           {item.kind === 'hot-topic' && (
                             <svg

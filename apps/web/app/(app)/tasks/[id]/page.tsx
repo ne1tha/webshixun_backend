@@ -4,6 +4,7 @@ import { useEffect, useReducer, useCallback, useState, use, useRef } from 'react
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { Check, CircleHelp, X } from 'lucide-react'
 import { useUserStore, useDashboardStore } from '@/lib/store'
 import { lmsApi } from '@/lib/api/lms'
 import { kgApi } from '@/lib/api/kg'
@@ -17,6 +18,8 @@ import { SocraticChat } from '@/components/socratic/SocraticChat'
 import { AiRubricBreakdownStudent } from '@/components/tasks/AiRubricBreakdownStudent'
 import { formatSubmissionTime, formatAbsolute } from '@/lib/utils/date'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { KcWeaknessFooter, type KcWeaknessRecommendation } from '@/components/ai/KcWeaknessIndicators'
+import { AiHintSidebar } from '@/components/ai/AiHintSidebar'
 
 const VideoTaskPanel = dynamic(() => import('@/components/tasks/VideoTaskPanel'), {
   ssr: false,
@@ -744,7 +747,7 @@ function IndependentPhaseToast({ show, onDismiss, prefersReduced }: IndependentP
             aria-label="关闭提示"
             className="ml-1 opacity-70 hover:opacity-100"
           >
-            ✕
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </motion.div>
       )}
@@ -850,6 +853,16 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
 
   // Fogg motivation nudge bar: shown above editor when action !== 'continue' and message != null
   const [foggBar, setFoggBar] = useState<{ action: string; message: string } | null>(null)
+
+  // §4.1 AI hint sidebar state
+  const [aiHintShow, setAiHintShow] = useState(false)
+  const [aiHintOpen, setAiHintOpen] = useState(false)
+  const [wrongAttempts, setWrongAttempts] = useState(0)
+  const [aiTurnCount, setAiTurnCount] = useState(0)
+  // Online/offline detection for AI hint sidebar
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  )
   const foggFiredRef = useRef(false)
 
   // Socratic Drawer: open state + session data (started lazily on first open)
@@ -1178,7 +1191,22 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
         }
         try {
           const g = await lmsApi.getGrade(submissionId)
-          if (!cancelled) setGradeDetail(g)
+          if (!cancelled) {
+            setGradeDetail(g)
+            // §4.1 track wrong attempts: show AI hint capsule after 2nd wrong submission
+            if (isCodeTask && g.score !== null && g.score < 60) {
+              setWrongAttempts((n) => {
+                const next = n + 1
+                if (next >= 2) setAiHintShow(true)
+                return next
+              })
+            }
+            // §4.1 clear AI hint if solved
+            if (isCodeTask && g.score !== null && g.score >= 60) {
+              setAiHintShow(false)
+              setAiHintOpen(false)
+            }
+          }
           return
         } catch (e) {
           const status = (e as { status?: number }).status
@@ -1347,12 +1375,12 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
         // Announce only the new hint to screen readers via dedicated buffer
         setHintAnnouncement(`${hintTypeLabel(ht)}：${res.hint_content}`)
       } else if (!res.hint_granted) {
-        // show "keep trying" as a neutral hint-like entry
+        // hint not granted: show a neutral, actionable message (no motivational copy)
         setHints((prev) => [
           ...prev,
-          { hint_type: 'socratic_question', hint_content: '继续努力 — 你已经有正确的思路了' },
+          { hint_type: 'socratic_question', hint_content: '暂无更多提示，请尝试调整思路并继续作答。' },
         ])
-        setHintAnnouncement('继续努力 — 你已经有正确的思路了')
+        setHintAnnouncement('暂无更多提示，请尝试调整思路并继续作答。')
       }
     } catch {
       // hint fetch non-fatal
@@ -1537,6 +1565,18 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, task, acSession, acSessionError])
 
+  // §4.1 online/offline tracking for AiHintSidebar
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true)
+    const onOffline = () => setIsOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
   if (loadError) {
     return (
       <div className="p-6 text-sm text-red-600">
@@ -1599,11 +1639,11 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
         <nav aria-label="breadcrumb" className="hidden sm:flex items-center gap-1 text-xs text-neutral-400 flex-shrink-0">
           <Link href="/tasks" className="hover:text-neutral-600 hover:underline transition-colors">任务</Link>
           <span aria-hidden="true" className="select-none">›</span>
-          <span aria-current="page" className="text-neutral-600 max-w-[180px] truncate" title={task.title ?? undefined}>
-            {task.title ?? `任务 #${id.slice(0, 8)}`}
+          <span aria-current="page" className="text-neutral-600 max-w-[180px] truncate" title={task.title ?? '未命名任务'}>
+            {task.title ?? '未命名任务'}
           </span>
         </nav>
-        <h1 className="font-semibold text-neutral-900 truncate sm:hidden">{task.title ?? `任务 #${id.slice(0, 8)}`}</h1>
+        <h1 className="font-semibold text-neutral-900 truncate sm:hidden">{task.title ?? '未命名任务'}</h1>
         <div className="flex items-center gap-1 text-xs text-neutral-500 flex-shrink-0">
           <span className={`h-2 w-2 rounded-full ${phase === 'independent' ? 'bg-green-500' : phase === 'guided' ? 'bg-yellow-500' : 'bg-blue-500'}`} />
           {phase === 'independent' ? '独立思考' : phase === 'guided' ? 'AI 引导解题' : 'AI 辅助'}
@@ -1730,6 +1770,31 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4" />
           </svg>
           签到成功
+        </div>
+      )}
+
+      {/* Group task banner — shown when task.requires_group === true */}
+      {task.requires_group && (
+        <div
+          role="status"
+          className="flex items-center gap-3 border-b bg-purple-50 px-4 py-2.5 flex-wrap"
+          aria-label="小组任务"
+        >
+          <span className="flex items-center gap-1.5 text-xs font-medium text-purple-700 shrink-0">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            这是小组任务
+          </span>
+          <span className="text-xs text-purple-600">
+            需要与小组成员协作完成。
+            <Link
+              href={`/courses/${task.course_id}/groups`}
+              className="ml-2 underline font-medium text-purple-700 hover:text-purple-900 transition-colors"
+            >
+              查看我的小组 →
+            </Link>
+          </span>
         </div>
       )}
 
@@ -2046,6 +2111,39 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                   </div>
                 )}
               </div>{/* end editor + tooltip container */}
+
+              {/* §4.1 AI hint sidebar — appears after 2nd wrong attempt on assignment tasks */}
+              {isCodeTask && task.type === 'assignment' && (
+                <AiHintSidebar
+                  show={aiHintShow}
+                  solved={sub.state === 'graded' && (gradeDetail?.score ?? 0) >= 60}
+                  code={code}
+                  taskId={id}
+                  studentId={user?.id ?? ''}
+                  wrongAttempts={wrongAttempts}
+                  turnCount={aiTurnCount}
+                  onOpenChange={(open) => setAiHintOpen(open)}
+                  onSend={async (_text, _code, onToken, onDone, onError) => {
+                    setAiTurnCount((n) => n + 1)
+                    try {
+                      if (socraticSession) {
+                        const res = await aiTutorApi.respondSocratic(
+                          socraticSession.dialog_session_id,
+                          { student_response: _text }
+                        )
+                        onToken(res.next_question ?? '继续思考，你的方向是对的。')
+                        onDone()
+                      } else {
+                        onToken('请先完成第一次提交，AI 引导功能会在第二次出错后自动激活。')
+                        onDone()
+                      }
+                    } catch {
+                      onError()
+                    }
+                  }}
+                  offline={!isOnline}
+                />
+              )}
               {/* runner + submit bar */}
               <div className="flex items-center gap-3 border-t px-4 py-2 bg-white shrink-0">
                 <CodeRunner
@@ -2229,6 +2327,20 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                               </Link>
                             </div>
                           )}
+                          {/* §4.3 KcWeaknessFooter — 基于本次作业推荐专项练习 */}
+                          {gradeDetail.rubric_items.length > 0 && (() => {
+                            type RubricRow = { score?: number; max_score?: number; dimension?: string }
+                            const recs: KcWeaknessRecommendation[] = (gradeDetail.rubric_items as RubricRow[])
+                              .filter((item) => (item.score ?? 0) < (item.max_score ?? 100) * 0.6)
+                              .slice(0, 3)
+                              .map((item, i) => ({
+                                kcName: item.dimension ?? `评分项 ${i + 1}`,
+                                kcId: `kc_${(item.dimension ?? `dim_${i}`).replace(/\s+/g, '_')}`,
+                                questionCount: 5,
+                                estimatedMinutes: 10,
+                              }))
+                            return <KcWeaknessFooter recommendations={recs} />
+                          })()}
                         </>
                       )}
                     </div>
@@ -2706,7 +2818,7 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                                           aria-label={`标记反馈#${i + 1}已理解`}
                                           className="flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs text-neutral-600 hover:border-green-300 hover:bg-green-50 hover:text-green-700 disabled:opacity-50 transition-colors"
                                         >
-                                          <span aria-hidden="true">✓</span> 已理解
+                                          <Check className="h-3.5 w-3.5" aria-hidden="true" /> 已理解
                                         </button>
                                         <button
                                           type="button"
@@ -2715,16 +2827,16 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                                           aria-label={`标记反馈#${i + 1}需再想想`}
                                           className="flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs text-neutral-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50 transition-colors"
                                         >
-                                          <span aria-hidden="true">?</span> 需再想想
+                                          <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" /> 需再想想
                                         </button>
                                       </>
                                     ) : adoptionStatus === 'understood' ? (
                                       <span className="inline-flex items-center gap-1 rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700">
-                                        <span aria-hidden="true">✓</span> 已理解
+                                        <Check className="h-3.5 w-3.5" aria-hidden="true" /> 已理解
                                       </span>
                                     ) : (
                                       <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
-                                        <span aria-hidden="true">?</span> 需再想想 — 下次置顶
+                                        <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" /> 需再想想 — 下次置顶
                                       </span>
                                     )}
                                   </div>
@@ -2800,7 +2912,7 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                   className="text-neutral-400 hover:text-neutral-700 px-1"
                   aria-label="关闭历史面板"
                 >
-                  ✕
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto divide-y">
@@ -2942,7 +3054,7 @@ export default function TaskPage({ params }: { params: Promise<{ id: string }> }
                     className="text-neutral-400 hover:text-neutral-700 p-1 rounded"
                     aria-label="关闭 AI 引导助手"
                   >
-                    ✕
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>

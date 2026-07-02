@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
+import { AlertTriangle, Ban, X } from 'lucide-react'
 import { useUserStore, useDashboardStore } from '@/lib/store'
 import { platformApi } from '@/lib/api/platform'
 import { lmsApi } from '@/lib/api/lms'
@@ -11,6 +12,7 @@ import { aiTutorApi } from '@/lib/api/ai-tutor'
 import { KcMasterySection } from '@/components/dashboard/KcMasterySection'
 import { CourseProgressList, type CourseProgressItem } from '@/components/dashboard/CourseProgressList'
 import { AnnouncementsPanel } from '@/components/dashboard/AnnouncementsPanel'
+import { DashboardWeaknessRow, type WeakKcEntry } from '@/components/ai/KcWeaknessIndicators'
 import type { LearnerState } from '@/lib/types/platform'
 import type { Course, Task, Submission } from '@/lib/types/lms'
 import type { Resource, TrustBadgeType } from '@/lib/types/community'
@@ -22,6 +24,186 @@ const SPRING_GESTURE = { type: 'spring', stiffness: 360, damping: 30 } as const
 
 const FALLBACK_COURSE_ID = ''
 const READ_NOTIFS_KEY = 'read_notifications'
+
+// ─── Attendance banner helpers ──────────────────────────────────────────────
+
+function bannerDismissKey(): string {
+  const d = new Date()
+  return `att_dash_banner_dismissed_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function isBannerDismissedToday(): boolean {
+  try { return localStorage.getItem(bannerDismissKey()) === '1' } catch { return false }
+}
+function markBannerDismissedToday(): void {
+  try { localStorage.setItem(bannerDismissKey(), '1') } catch { /* ignore */ }
+}
+
+// ── Schedule formatter — G-web-ux.md §2.1 "周一/周三 08:00" ─────────────────
+const DAY_LABEL: Record<number, string> = { 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六', 7: '周日', 0: '周日' }
+
+function formatScheduleLabel(slots: Array<{ day_of_week: number; start_time: string }> | undefined): string | undefined {
+  if (!slots || slots.length === 0) return undefined
+  const days = slots.map((s) => DAY_LABEL[s.day_of_week] ?? '').filter(Boolean)
+  const time = slots[0]!.start_time.slice(0, 5) // "HH:MM"
+  return `${days.join('/')} ${time}`
+}
+
+/**
+ * AttendanceBannerSection
+ *
+ * G-web-ux.md §2.1 + Phase3§3.1
+ *
+ * Loads the student's enrollments and checks attendance rates.
+ * Shows:
+ *   - Orange pre-warning banner (attendance 75%–80%) with AlertTriangle, closeable (daily)
+ *   - Red banned banner (is_exam_banned) with Ban icon, not closeable
+ *
+ * Positioned at the very top of the dashboard, above all other cards.
+ * Uses StudentCourseEnrollment.attendance_rate + is_exam_banned — no extra API call needed.
+ */
+function AttendanceBannerSection() {
+  const user = useUserStore((s) => s.user)
+  const [bannedEntry, setBannedEntry] = useState<{
+    course_id: string; course_name: string; section_code: string
+    attendance_rate: number
+  } | null>(null)
+  const [warningEntry, setWarningEntry] = useState<{
+    course_id: string; course_name: string; section_code: string
+    attendance_rate: number; sessions_until_ban: number; threshold: number
+  } | null>(null)
+  const [dismissed, setDismissed] = useState(false)
+
+  useEffect(() => {
+    setDismissed(isBannerDismissedToday())
+  }, [])
+
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+
+    void (async () => {
+      try {
+        const enrollRes = await lmsApi.getStudentEnrollments()
+        if (cancelled) return
+        const active = enrollRes.data.filter((e) => e.status === 'enrolled')
+
+        // Check for banned state first
+        const banned = active.find((e) => e.is_exam_banned) ?? null
+        if (banned) {
+          setBannedEntry({
+            course_id: banned.course_id,
+            course_name: banned.section_name ?? banned.section_code ?? '课程',
+            section_code: banned.section_code,
+            attendance_rate: banned.attendance_rate,
+          })
+          return
+        }
+
+        // Check for warning zone (≤ 80% attendance)
+        const THRESHOLD = 0.75
+        const WARNING_THRESHOLD = THRESHOLD + 0.05  // 80%
+        const warn = active.find((e) => e.attendance_rate <= WARNING_THRESHOLD) ?? null
+        if (warn) {
+          // Calculate sessions until ban: present / (total+x) = threshold => x = present/threshold - total
+          // We don't have total_sessions directly in enrollment; use attendance_rate to estimate
+          // attendance_rate = present/total, assume total = min 16 sessions if unknown
+          // Use a simplified calc: show "再缺 N 次" based on rate gap
+          const ASSUMED_TOTAL = 20 // conservative assumption
+          const present = Math.round(warn.attendance_rate * ASSUMED_TOTAL)
+          const allowedMore = Math.max(0, Math.floor(present / THRESHOLD) - ASSUMED_TOTAL)
+          setWarningEntry({
+            course_id: warn.course_id,
+            course_name: warn.section_name ?? warn.section_code ?? '课程',
+            section_code: warn.section_code,
+            attendance_rate: warn.attendance_rate,
+            sessions_until_ban: allowedMore,
+            threshold: THRESHOLD,
+          })
+        }
+      } catch {
+        // Non-fatal: dashboard degrades gracefully if attendance API is unavailable
+      }
+    })()
+
+    return () => { cancelled = true }
+  }, [user])
+
+  if (!bannedEntry && (!warningEntry || dismissed)) return null
+
+  return (
+    <AnimatePresence>
+      <motion.div
+        key={bannedEntry ? 'banned' : 'warning'}
+        initial={{ opacity: 0, height: 0 }}
+        animate={{ opacity: 1, height: 'auto' }}
+        exit={{ opacity: 0, height: 0 }}
+        transition={{ type: 'tween', ease: [0, 0, 0.2, 1], duration: 0.15 }}
+        className="overflow-hidden mb-4"
+      >
+        {bannedEntry ? (
+          // ── Red banned banner — no close button ──────────────────────────
+          // G-web-ux.md Phase3§3.1: bg #FFF1F2 border #F87171 h 56px, Ban icon #DC2626, no close
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="flex items-center gap-3 rounded"
+            style={{ backgroundColor: '#FFF1F2', border: '1px solid #F87171', minHeight: 56, padding: '18px 16px' }}
+          >
+            <Ban className="h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
+            <span className="flex-1 text-[14px] text-[#431407] leading-relaxed">
+              你已被标记为不得参加本学期{' '}
+              <strong>{bannedEntry.course_name}</strong>{' '}
+              考试，当前出勤率{' '}
+              {Math.round(bannedEntry.attendance_rate * 100)}%。如有疑问，请联系任课教师。
+              {' '}
+              <Link
+                href={`/courses/${bannedEntry.course_id}/attendance`}
+                className="text-[#2563EB] underline font-medium"
+              >
+                查看出勤记录
+              </Link>
+            </span>
+          </div>
+        ) : warningEntry ? (
+          // ── Orange warning banner — closeable (daily) ────────────────────
+          // G-web-ux.md Phase3§3.1: bg #FFF7ED border #FDBA74 h 48px, AlertTriangle #F97316, X closeable
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-3 rounded"
+            style={{ backgroundColor: '#FFF7ED', border: '1px solid #FDBA74', minHeight: 48, padding: '14px 16px' }}
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#F97316]" aria-hidden="true" />
+            <span className="flex-1 text-[14px] text-[#431407]">
+              <strong>{warningEntry.course_name}</strong>{' '}
+              出勤率 {Math.round(warningEntry.attendance_rate * 100)}%，再缺{' '}
+              {warningEntry.sessions_until_ban} 次将低于禁考线（{Math.round(warningEntry.threshold * 100)}%）。
+              {' '}
+              <Link
+                href={`/courses/${warningEntry.course_id}/attendance`}
+                className="text-[#2563EB] underline font-medium"
+              >
+                查看出勤记录
+              </Link>
+            </span>
+            <button
+              type="button"
+              aria-label="今天不再提示"
+              onClick={() => {
+                markBannerDismissedToday()
+                setDismissed(true)
+              }}
+              className="shrink-0 h-8 w-8 flex items-center justify-center rounded text-[#78350F] hover:bg-[#FED7AA] transition-colors"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+      </motion.div>
+    </AnimatePresence>
+  )
+}
 
 // ─── Skeleton ──────────────────────────────────────────────────────────────
 function DashboardSkeleton() {
@@ -77,6 +259,8 @@ interface DashboardData {
   recentAnnouncements: Array<{ announcement_id: string; title: string; course_id: string; created_at: string }>
   /** Recently approved community resources (last 48h) — surfaced as notifications */
   recentApprovedResources: Array<{ resource_id: string; title: string; created_at: string }>
+  /** Courses where student is enrolled but has not selected a section (section_id is null/empty) */
+  coursesWithoutSection: Array<{ course_id: string; course_name: string }>
 }
 
 // ─── Streak calculation ─────────────────────────────────────────────────────
@@ -415,7 +599,11 @@ function retrievabilityColor(r: number): string {
   return 'bg-green-500'
 }
 
-function FsrsDueReviewSection({ dueReviews }: { dueReviews: DueReview[] }) {
+function FsrsDueReviewSection({ dueReviews, weakKcItems }: {
+  dueReviews: DueReview[]
+  /** §4.3 本周建议加强 — max 2, qualitative only */
+  weakKcItems?: WeakKcEntry[]
+}) {
   return (
     <div className="rounded-lg border bg-white p-4 shadow-sm">
       <div className="flex items-center gap-2 mb-3">
@@ -457,10 +645,24 @@ function FsrsDueReviewSection({ dueReviews }: { dueReviews: DueReview[] }) {
               </li>
             ))}
           </ul>
-          <Link href="/tasks?filter=due_review" className="inline-block rounded-md bg-orange-600 px-4 py-1.5 text-sm text-white hover:bg-orange-700">
-            开始复习
-          </Link>
+          <div className="flex items-center justify-between">
+            <Link href="/review" className="inline-block rounded-md bg-orange-600 px-4 py-1.5 text-sm text-white hover:bg-orange-700">
+              开始复习
+            </Link>
+            {dueReviews.length >= 5 && (
+              <Link
+                href="/review"
+                className="text-xs text-gray-500 hover:text-gray-700 underline"
+              >
+                全屏复习模式
+              </Link>
+            )}
+          </div>
         </>
+      )}
+      {/* §4.3 本周建议加强 */}
+      {weakKcItems && weakKcItems.length > 0 && (
+        <DashboardWeaknessRow items={weakKcItems} />
       )}
     </div>
   )
@@ -640,7 +842,7 @@ function FsrsReviewBanner({ count }: { count: number }) {
       </div>
       <motion.div whileHover={{ scale: 1.03 }} transition={SPRING_GESTURE} className="shrink-0">
         <Link
-          href="/qa?mode=review"
+          href="/review"
           className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 whitespace-nowrap"
         >
           立即复习 →
@@ -1076,7 +1278,6 @@ function RecommendationCard({ learnerState, recentResources, primaryCourseId }: 
                 aria-hidden="true"
               />
               <span className="font-medium text-gray-700">{name}</span>
-              <span className="text-gray-400">({Math.round(prob * 100)}%)</span>
             </span>
           ))}
         </div>
@@ -1398,6 +1599,14 @@ function CommunityFeedCard({ resources }: { resources: Resource[] }) {
   )
 }
 
+// ─── Time-of-day greeting ───────────────────────────────────────────────────
+function timeGreeting(): string {
+  const h = new Date().getHours()
+  if (h < 12) return '上午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+}
+
 // ─── Main page ──────────────────────────────────────────────────────────────
 export default function DashboardPage() {
   const user = useUserStore((s) => s.user)
@@ -1410,6 +1619,9 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showSkeleton, setShowSkeleton] = useState(false)
+  // Zone-collapse state — AUXILIARY visible by default, DISCOVERY collapsed
+  const [showAuxiliary, setShowAuxiliary] = useState(true)
+  const [showDiscovery, setShowDiscovery] = useState(false)
   const skeletonTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -1428,7 +1640,7 @@ export default function DashboardPage() {
         // Fix ③: allPublishedCourses via lmsApi.getAllPublishedCourses() replaces raw fetch('/api/auth/courses').
         // Fix ②: pendingContributions fetches student's own pending resources for the contributions card.
         // Fix ④: rawCourseTaskData preserves API response order (courses in enrollment order, tasks in server order).
-        const [learnerState, rawCourseTaskData, dueReviewsResult, communityResources, allPublishedCourses, pendingContributionsResult, announcementsResult] = await Promise.all([
+        const [learnerState, rawCourseTaskData, dueReviewsResult, communityResources, allPublishedCourses, pendingContributionsResult, announcementsResult, enrollmentsResult] = await Promise.all([
           primaryCourseId
             ? platformApi.getLearnerState(user!.id, primaryCourseId).catch(() => null)
             : Promise.resolve(null),
@@ -1469,6 +1681,8 @@ export default function DashboardPage() {
           primaryCourseId
             ? lmsApi.listAnnouncements(primaryCourseId, { unread_only: true, limit: 5 }).catch(() => ({ announcements: [], total_unread: 0 }))
             : Promise.resolve({ announcements: [], total_unread: 0 }),
+          // Fetch enrollments to detect courses where student hasn't selected a section yet
+          lmsApi.getStudentEnrollments().catch(() => ({ data: [] })),
         ])
 
         // Merge per-course maps into global lookup
@@ -1503,6 +1717,8 @@ export default function DashboardPage() {
               }
             }
             const latestSub = allCourseSubs.at(-1)
+            // G-web-ux.md §2.1: section annotation from enrollment
+            const enr = enrollmentsResult.data.find((e) => e.course_id === course.id && e.status === 'enrolled')
             return {
               courseId: course.id,
               name: course.name,
@@ -1512,6 +1728,12 @@ export default function DashboardPage() {
               ...(course.id === primaryCourseId && earliestDueAt !== undefined
                 ? { nextReviewAt: earliestDueAt }
                 : {}),
+              ...(enr ? {
+                sectionCode: enr.section_code,
+                scheduleLabel: formatScheduleLabel(enr.schedule),
+                attendanceRate: enr.attendance_rate,
+                isExamBanned: enr.is_exam_banned,
+              } : {}),
             }
           }
         )
@@ -1548,6 +1770,14 @@ export default function DashboardPage() {
             .filter((r) => Date.now() - new Date(r.created_at).getTime() < 48 * 3600 * 1000)
             .slice(0, 3)
             .map((r) => ({ resource_id: r.resource_id, title: r.title, created_at: r.created_at })),
+          // Detect courses where student is enrolled but hasn't selected a section.
+          // section_id being null/empty on an active enrollment means the student needs to choose a section.
+          coursesWithoutSection: enrollmentsResult.data
+            .filter((e) => e.status === 'enrolled' && !e.section_id)
+            .map((e) => ({
+              course_id: e.course_id,
+              course_name: e.section_name ?? e.section_code ?? e.course_id,
+            })),
         })
       } catch (e) {
         setError(e instanceof Error ? e.message : '加载失败')
@@ -1596,6 +1826,7 @@ export default function DashboardPage() {
     platformHasCourses,
     recentAnnouncements,
     recentApprovedResources,
+    coursesWithoutSection,
   } = data
 
   const primaryCourseId = courses[0]?.id ?? ''
@@ -1678,108 +1909,253 @@ export default function DashboardPage() {
 
   const streak = calcStreak(submissions)
 
+  // Count of tasks due today (tier A) + overdue — shown in greeting line
+  const urgentCount = deadlineTasks.filter((d) => d.tier === 'A' || d.tier === 'overdue').length
+
+  // Derived weak KC items (reused in FsrsDueReviewSection + RecommendationCard)
+  const weakKcItems: WeakKcEntry[] = learnerState
+    ? Object.entries(learnerState.kcMastery ?? {})
+        .filter(([, prob]) => typeof prob === 'number' && (prob as number) < 0.6)
+        .sort(([, a], [, b]) => (a as number) - (b as number))
+        .slice(0, 2)
+        .map(([kcId, prob]) => ({
+          kcName: kcId,
+          kcId,
+          status: ((prob as number) < 0.4 ? 'weak' : 'practicing') as WeakKcEntry['status'],
+        }))
+    : []
+
   return (
     <section>
-      <div className="mb-6 flex items-center gap-4 flex-wrap">
-        <h1 className="text-2xl font-bold text-gray-900">学习首页</h1>
-        {/* Streak badge displayed next to username/title */}
+      {/* ── Page header: greeting + streak badge ─────────────────────── */}
+      <div className="mb-1 flex items-center gap-3 flex-wrap">
+        <h1 className="text-2xl font-bold text-gray-900">
+          {timeGreeting()}{user?.name ? `，${user.name}` : ''}
+        </h1>
         <StreakBadge streak={streak} />
       </div>
+      {/* Subtitle: today's urgency count — factual, no励志文案 */}
+      {urgentCount > 0 ? (
+        <p className="mb-5 text-sm text-red-600">
+          今日有 {urgentCount} 个任务截止或已逾期
+        </p>
+      ) : (
+        <p className="mb-5 text-sm text-gray-400">暂无今日截止任务</p>
+      )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Announcements — top priority, spans full width when has content */}
-        {primaryCourseId && (
-          <div className="lg:col-span-2">
-            <AnnouncementsPanel courseId={primaryCourseId} />
-          </div>
-        )}
+      {/* ── System banners (attendance + no-section) — always on top ─── */}
+      <AttendanceBannerSection />
 
-        {/* FSRS compact review banner — inline card above streak, full width */}
-        {dueReviews.length > 0 && (
-          <div className="lg:col-span-2">
-            <FsrsReviewBanner count={dueReviews.length} />
-          </div>
-        )}
+      {coursesWithoutSection.length > 0 && (
+        <AnimatePresence>
+          <motion.div
+            key="no-section-banner"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ type: 'tween', ease: [0, 0, 0.2, 1], duration: 0.15 }}
+            className="overflow-hidden mb-4"
+          >
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-3 rounded"
+              style={{ backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE', minHeight: 48, padding: '12px 16px' }}
+            >
+              <svg className="h-4 w-4 shrink-0 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              <span className="flex-1 text-[14px] text-[#1e3a5f]">
+                你已加入{' '}
+                <strong>{coursesWithoutSection[0]!.course_name}</strong>，
+                但还未选择上课班级。选班后才能收到班级任务和出勤记录。
+                {' '}
+                <Link
+                  href={`/courses/${coursesWithoutSection[0]!.course_id}/sections`}
+                  className="text-blue-600 underline font-medium"
+                >
+                  选择班级
+                </Link>
+              </span>
+            </div>
+          </motion.div>
+        </AnimatePresence>
+      )}
 
-        {/* Re-engagement: daily goal progress bar */}
-        <DailyGoalCard submissions={submissions} weeklyGoal={weeklyGoal} noRealTasks={noRealTasks} />
-
-        {/* Learning streak card (Duolingo-inspired) */}
-        <StreakCard streak={streak} />
-
-        {/* Cold-start streak hint: streak===0 shows below DailyGoalCard */}
-        {streak === 0 && (
-          <p className="text-xs text-gray-400 lg:col-span-2 -mt-2 px-1">
-            完成今日任务即开始连续学习记录
-          </p>
-        )}
-
-        {/* Re-engagement: this week completed stats */}
-        <WeeklyStatsCard submissions={submissions} />
-
-        {/* Fix ④: ContinueLastCTA uses orderedCourseTaskData for deterministic task order */}
+      {/* ════════════════════════════════════════════════════════════════
+          ZONE 1 — PRIMARY: "我现在该做什么？"
+          Full-width stack: continue CTA → deadline urgency
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="flex flex-col gap-4 mb-6">
+        {/* Continue / start CTA — first interactive element on page */}
         <ContinueLastCTA
           orderedCourseTaskData={orderedCourseTaskData}
           submissionsByTask={submissionsByTask}
           learnerState={learnerState}
         />
 
-        {/* Enriched notifications panel — grade + announcement + resource_approved */}
-        <NotificationsSection
-          gradeNotifs={gradedNotifSubmissions}
-          announcements={recentAnnouncements}
-          approvedResources={recentApprovedResources}
-        />
-
-        {/* Deadline urgency — "今日待办" with 3 explicit buckets */}
+        {/* Deadline urgency directly below — reinforces "what to do now" */}
         {deadlineTasks.length > 0 && (
-          <div className="lg:col-span-2">
-            <DeadlineUrgencySection items={deadlineTasks} />
-          </div>
+          <DeadlineUrgencySection items={deadlineTasks} />
         )}
 
-        {/* Bug fix ①: single FSRS block — FsrsDueReviewSection only (richer UI) */}
-        <FsrsDueReviewSection dueReviews={dueReviews} />
-
-        {/* Knowledge graph entry card — links to /knowledge-graph/[courseId] */}
-        {primaryCourseId && (
-          <KnowledgeGraphEntryCard courseId={primaryCourseId} />
+        {/* FSRS compact review banner — appears here only when due items exist */}
+        {dueReviews.length > 0 && (
+          <FsrsReviewBanner count={dueReviews.length} />
         )}
+      </div>
 
-        {/* KC mastery grid */}
+      {/* ════════════════════════════════════════════════════════════════
+          ZONE 2 — PROGRESS: "我做得怎么样？"
+          2-col grid: mastery + reviews + course progress
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="grid gap-4 lg:grid-cols-2 mb-6">
+        {/* KC mastery grid — 4-color, no raw percentages as primary */}
         <KcMasterySection
           kcMastery={learnerState?.kcMastery ?? {}}
           courseId={primaryCourseId}
         />
 
-        {/* Personalized recommendation card — weak KCs (related_kcs uuid match) + video jump links */}
-        <RecommendationCard
-          learnerState={learnerState}
-          recentResources={recentResources}
-          primaryCourseId={primaryCourseId}
-        />
+        {/* FSRS review section — richer UI, weak-KC suggestions inline */}
+        <FsrsDueReviewSection dueReviews={dueReviews} weakKcItems={weakKcItems} />
 
-        {/* Community feed — 3 most recent approved resources */}
-        <CommunityFeedCard resources={recentResources} />
+        {/* Today's goal progress + weekly stats side-by-side */}
+        <DailyGoalCard submissions={submissions} weeklyGoal={weeklyGoal} noRealTasks={noRealTasks} />
+        <WeeklyStatsCard submissions={submissions} />
 
-        {/* Fix ②: student's own pending contributions — shows audit progress.
-            Design source: E3-community-flow.md §贡献流 + community-api.yaml §/resources (status=pending). */}
-        <PendingContributionsCard resources={pendingContributions} />
-
-        {/* Discuss entry — surfaced from SideNav into dashboard body for discoverability.
-            Audit fix: discuss (social/community) needs a contextual CTA on the dashboard.
-            Source: E1-student-flow.md §场景2 "社区动态" in 学习主页信息架构. */}
-        <DiscussEntryCard />
-
-        {/* Exam entry — surfaces exam/quiz discoverability on the dashboard.
-            Audit fix: exam route not discoverable from dashboard body.
-            Source: E4-exam-assessment-flow.md; /tasks is the correct landing page. */}
-        <ExamEntryCard />
-
-        {/* Course progress list (now shows nextReviewAt hint per course) */}
+        {/* Course progress list — spans full width */}
         <div className="lg:col-span-2">
           <CourseProgressList courses={courseProgressItems} />
         </div>
+      </div>
+
+      {/* ════════════════════════════════════════════════════════════════
+          ZONE 3 — AUXILIARY: "还有什么值得关注？"
+          Collapsible (open by default) — notifications, announcements,
+          streak, personalized recommendations
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="mb-4">
+        <button
+          type="button"
+          onClick={() => setShowAuxiliary((v) => !v)}
+          className="flex w-full items-center justify-between rounded-md border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors"
+          aria-expanded={showAuxiliary}
+          aria-controls="zone-auxiliary"
+        >
+          <span>通知与推荐</span>
+          <motion.svg
+            animate={{ rotate: showAuxiliary ? 180 : 0 }}
+            transition={TWEEN_DECELERATE}
+            className="h-4 w-4 text-gray-500"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </motion.svg>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {showAuxiliary && (
+            <motion.div
+              id="zone-auxiliary"
+              key="auxiliary"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ type: 'tween', ease: [0, 0, 0.2, 1], duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="grid gap-4 lg:grid-cols-2 mt-4">
+                {/* Notifications — grade + announcements + resource approvals */}
+                <NotificationsSection
+                  gradeNotifs={gradedNotifSubmissions}
+                  announcements={recentAnnouncements}
+                  approvedResources={recentApprovedResources}
+                />
+
+                {/* Announcements panel for primary course */}
+                {primaryCourseId && (
+                  <AnnouncementsPanel courseId={primaryCourseId} />
+                )}
+
+                {/* Streak card */}
+                <StreakCard streak={streak} />
+
+                {/* Personalized resource recommendations */}
+                <RecommendationCard
+                  learnerState={learnerState}
+                  recentResources={recentResources}
+                  primaryCourseId={primaryCourseId}
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* ════════════════════════════════════════════════════════════════
+          ZONE 4 — DISCOVERY: "还有什么值得看？"
+          Collapsed by default — community, exams, knowledge graph,
+          pending contributions
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="mb-4">
+        <button
+          type="button"
+          onClick={() => setShowDiscovery((v) => !v)}
+          className="flex w-full items-center justify-between rounded-md border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors"
+          aria-expanded={showDiscovery}
+          aria-controls="zone-discovery"
+        >
+          <span>社区与探索</span>
+          <motion.svg
+            animate={{ rotate: showDiscovery ? 180 : 0 }}
+            transition={TWEEN_DECELERATE}
+            className="h-4 w-4 text-gray-500"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </motion.svg>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {showDiscovery && (
+            <motion.div
+              id="zone-discovery"
+              key="discovery"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ type: 'tween', ease: [0, 0, 0.2, 1], duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="grid gap-4 lg:grid-cols-2 mt-4">
+                {/* Community feed */}
+                <CommunityFeedCard resources={recentResources} />
+
+                {/* Discuss entry */}
+                <DiscussEntryCard />
+
+                {/* Exam entry */}
+                <ExamEntryCard />
+
+                {/* Knowledge graph entry */}
+                {primaryCourseId && (
+                  <KnowledgeGraphEntryCard courseId={primaryCourseId} />
+                )}
+
+                {/* Student's own pending contributions */}
+                <PendingContributionsCard resources={pendingContributions} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </section>
   )

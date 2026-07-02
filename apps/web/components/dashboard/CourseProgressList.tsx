@@ -37,6 +37,12 @@ export interface CourseProgressItem {
   latestSubmissionStatus?: SubmissionStatus | undefined
   /** ISO date string of the next FSRS review due for this course, if any */
   nextReviewAt?: string | undefined
+  /** G-web-ux.md §2.1 — section annotation "A班 · 周一/周三 08:00" */
+  sectionCode?: string | undefined
+  scheduleLabel?: string | undefined
+  /** 0–1 float; <0.75 → orange, and is_exam_banned → red */
+  attendanceRate?: number | undefined
+  isExamBanned?: boolean | undefined
 }
 
 interface Props {
@@ -67,13 +73,20 @@ export function CourseProgressList({ courses }: Props) {
     <div className="rounded-lg border bg-white p-4 shadow-sm">
       <h2 className="text-base font-semibold text-gray-800 mb-3">我的课程</h2>
       <ul className="flex flex-col gap-3">
-        {courses.map(({ courseId, name, completedTasks, totalTasks, latestSubmissionStatus, nextReviewAt }) => {
+        {courses.map(({ courseId, name, completedTasks, totalTasks, latestSubmissionStatus, nextReviewAt, sectionCode, scheduleLabel, attendanceRate, isExamBanned }) => {
           const pct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : null
           const reviewLabel = nextReviewAt ? formatNextReview(nextReviewAt) : null
+          // attendance color — G-web-ux.md §2.1: <75% orange, banned red
+          const attPct = attendanceRate !== undefined ? Math.round(attendanceRate * 100) : null
+          const attColor = isExamBanned
+            ? 'text-red-600'
+            : attPct !== null && attPct < 75
+            ? 'text-orange-500'
+            : 'text-gray-400'
           return (
             <li key={courseId}>
               <Link href={`/courses/${courseId}/progress`} className="block group">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-0.5">
                   <span className="text-sm font-medium text-gray-800 group-hover:text-orange-600">
                     {name ?? courseId}
                   </span>
@@ -95,6 +108,28 @@ export function CourseProgressList({ courses }: Props) {
                     )}
                   </div>
                 </div>
+                {/* Section annotation — G-web-ux.md §2.1 */}
+                {(sectionCode || scheduleLabel || attPct !== null) && (
+                  <div className="flex items-center gap-2 mb-1">
+                    {(sectionCode || scheduleLabel) && (
+                      <span className="text-xs text-gray-400">
+                        {sectionCode}
+                        {scheduleLabel ? ` · ${scheduleLabel}` : ''}
+                      </span>
+                    )}
+                    {attPct !== null && (
+                      <span
+                        className={`text-xs tabular-nums transition-colors ${attColor}`}
+                        aria-label={`出勤率 ${attPct}%${isExamBanned ? '，已禁考' : ''}`}
+                      >
+                        出勤 {attPct}%
+                        {isExamBanned && (
+                          <span className="ml-1 text-red-600 font-medium">禁考</span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div
                   role="progressbar"
                   aria-valuenow={pct ?? 0}

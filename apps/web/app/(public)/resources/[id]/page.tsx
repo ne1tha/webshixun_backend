@@ -286,12 +286,12 @@ function KcList({ kcIds, courseId }: KcListProps) {
       <h2 className="mb-2 text-sm font-semibold text-gray-700">关联知识点</h2>
       <ul className="flex flex-wrap gap-2" aria-label="关联知识点列表">
         {kcIds.map((id) => {
-          const label = names[id] ?? id.slice(0, 8) + '…'
+          const label = names[id] ?? '未命名知识点'
           return (
             <li key={id}>
               <Link
                 href={`/resources?kc=${encodeURIComponent(id)}`}
-                title={id}
+                title={names[id] ?? '知识点名称加载中'}
                 className="inline-flex items-center rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-orange-700 hover:bg-orange-100 hover:border-orange-400 transition-colors"
               >
                 {label}

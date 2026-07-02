@@ -4,6 +4,7 @@ import { useOptimistic, useTransition, useState, useEffect, useRef, useCallback 
 import dynamic from 'next/dynamic'
 import { AnimatePresence, motion } from 'framer-motion'
 import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
 import { communityApi } from '@/lib/api/community'
 import { formatDateShort } from '@/lib/utils/date'
 
@@ -197,7 +198,7 @@ function PreviewModal({
               aria-label="关闭预览"
               className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
             >
-              ✕
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
           {renderContent()}
@@ -284,7 +285,7 @@ function ModificationModal({
               aria-label="关闭"
               className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
             >
-              ✕
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
           <p className="text-xs text-gray-500 mb-4 truncate">

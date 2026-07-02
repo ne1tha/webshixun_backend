@@ -8,6 +8,7 @@ import { useUserStore } from '@/lib/store'
 import { lmsApi } from '@/lib/api/lms'
 import type { Course, Task, Submission, TaskType, GradeDetail } from '@/lib/types/lms'
 import { EmptyState } from '@/lib/components/EmptyState'
+import { PersonalizedPracticeRow, type PracticeRecommendation } from '@/components/ai/PersonalizedPracticeRow'
 
 // Spring for user-gesture hover, tween for system-initiated entry
 const SPRING = { type: 'spring', stiffness: 340, damping: 28 } as const
@@ -86,6 +87,13 @@ export default function TasksPage() {
   })()
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'all'>(initialFilter)
 
+  // Section filter — populated from task.section_assignments across all groups
+  const [sectionFilter, setSectionFilter] = useState<string | null>(null)
+
+  // §4.5 个性化练习推荐
+  const [practiceRecs, setPracticeRecs] = useState<PracticeRecommendation[]>([])
+  const [allTasksDone, setAllTasksDone] = useState(false)
+
   // kc_id: filter tasks by knowledge concept id (set when arriving from KG node drawer "开始练习")
   const kcIdFilter = searchParams.get('kc_id') ?? null
 
@@ -128,6 +136,35 @@ export default function TasksPage() {
           // Sort groups by course name, tasks by deadline
           result.sort((a, b) => a.course.name.localeCompare(b.course.name))
           setGroups(result)
+
+          // §4.5 derive practice recommendations from KC-tagged tasks not yet completed
+          const gradedKcIds = new Set<string>()
+          const ungradedKcMap = new Map<string, string>() // kcId → kcName
+          for (const g of result) {
+            for (const task of g.tasks) {
+              const subs = g.submissionsByTask.get(task.id) ?? []
+              const isGraded = subs.some((s) => s.status === 'graded' || s.status === 'returned')
+              if (isGraded) {
+                for (const kc of (task as { kc_ids?: string[] }).kc_ids ?? []) gradedKcIds.add(kc)
+              } else {
+                for (const kc of (task as { kc_ids?: string[] }).kc_ids ?? []) {
+                  if (!ungradedKcMap.has(kc)) ungradedKcMap.set(kc, kc)
+                }
+              }
+            }
+          }
+          const recs: PracticeRecommendation[] = [...ungradedKcMap.entries()]
+            .filter(([kcId]) => !gradedKcIds.has(kcId))
+            .slice(0, 3)
+            .map(([kcId, kcName]) => ({ id: kcId, kcName, kcId, difficulty: 'basic' as const, questionCount: 5 }))
+          setPracticeRecs(recs)
+
+          const totalTasks = result.reduce((n, g) => n + g.tasks.length, 0)
+          const submittedTasks = result.reduce(
+            (n, g) => n + g.tasks.filter((t) => (g.submissionsByTask.get(t.id) ?? []).length > 0).length,
+            0
+          )
+          setAllTasksDone(totalTasks > 0 && submittedTasks >= totalTasks)
         }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : '加载任务失败')
@@ -159,8 +196,32 @@ export default function TasksPage() {
       })
     : allTasks
 
+  // Collect all distinct section codes from tasks that have section_assignments.
+  // null/empty section_assignments = published to all sections (not shown as section badge).
+  const allSectionCodes: { section_id: string; section_code: string }[] = []
+  const seenSectionIds = new Set<string>()
+  for (const { task } of kcFilteredTasks) {
+    if (task.section_assignments?.length) {
+      for (const sa of task.section_assignments) {
+        if (!seenSectionIds.has(sa.section_id)) {
+          seenSectionIds.add(sa.section_id)
+          allSectionCodes.push(sa)
+        }
+      }
+    }
+  }
+  const showSectionFilter = allSectionCodes.length > 0
+
+  // Apply section filter — only show tasks that include the selected section (or all-section tasks)
+  const sectionFilteredTasks = sectionFilter
+    ? kcFilteredTasks.filter(({ task }) => {
+        if (!task.section_assignments?.length) return true // all-section tasks always visible
+        return task.section_assignments.some((sa) => sa.section_id === sectionFilter)
+      })
+    : kcFilteredTasks
+
   const counts: Record<TaskStatus | 'all', number> = {
-    all: kcFilteredTasks.length,
+    all: sectionFilteredTasks.length,
     not_started: 0,
     submitted: 0,
     grading: 0,
@@ -172,7 +233,7 @@ export default function TasksPage() {
     // to avoid implying precision that isn't available here.
     due_review: 0,
   }
-  for (const { task, subs } of kcFilteredTasks) {
+  for (const { task, subs } of sectionFilteredTasks) {
     const s = getTaskStatus(task, subs)
     counts[s]++
   }
@@ -250,6 +311,40 @@ export default function TasksPage() {
         </div>
       )}
 
+      {/* Section filter — only shown when tasks have section-specific assignments */}
+      {showSectionFilter && (
+        <div className="mb-4 flex items-center gap-2 flex-wrap" role="group" aria-label="按班级筛选">
+          <span className="text-xs text-gray-500 shrink-0">班级：</span>
+          <button
+            type="button"
+            onClick={() => setSectionFilter(null)}
+            aria-pressed={sectionFilter === null}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              sectionFilter === null
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'text-gray-600 border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            全部班级
+          </button>
+          {allSectionCodes.map((sa) => (
+            <button
+              key={sa.section_id}
+              type="button"
+              onClick={() => setSectionFilter(sa.section_id)}
+              aria-pressed={sectionFilter === sa.section_id}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                sectionFilter === sa.section_id
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'text-gray-600 border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              {sa.section_code}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Banner shown when arriving from knowledge graph "开始练习" (kc_id param) */}
       {kcIdFilter && (
         <div className="mb-4 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800 flex items-center justify-between gap-4">
@@ -293,10 +388,10 @@ export default function TasksPage() {
 
       <div className="space-y-6">
         {groups.map(({ course, tasks, submissionsByTask, gradesBySubmission }) => {
-          // Apply kc_id filter first (client-side best-effort match)
-          const kcFilteredTaskIds = new Set(kcFilteredTasks.map(({ task }) => task.id))
+          // Apply kc_id + section filters (client-side best-effort match)
+          const sectionFilteredTaskIds = new Set(sectionFilteredTasks.map(({ task }) => task.id))
           const visibleTasks = tasks.filter((t) => {
-            if (kcIdFilter && !kcFilteredTaskIds.has(t.id)) return false
+            if (!sectionFilteredTaskIds.has(t.id)) return false
             if (filterStatus === 'all') return true
             // due_review is a virtual filter: it shows graded tasks as review candidates
             if (filterStatus === 'due_review') return getTaskStatus(t, submissionsByTask.get(t.id) ?? []) === 'graded'
@@ -350,6 +445,16 @@ export default function TasksPage() {
                               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLOR[status]}`}>
                                 {STATUS_LABEL[status]}
                               </span>
+                              {/* Section badges — shown when task is assigned to specific sections */}
+                              {task.section_assignments?.length && task.section_assignments.map((sa) => (
+                                <span
+                                  key={sa.section_id}
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium bg-sky-100 text-sky-700"
+                                  aria-label={`班级 ${sa.section_code}`}
+                                >
+                                  {sa.section_code}
+                                </span>
+                              ))}
                               {/* C2: Feedback indicator for exams */}
                               {hasFeedback && (
                                 <span
@@ -411,6 +516,16 @@ export default function TasksPage() {
                               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLOR[status]}`}>
                                 {STATUS_LABEL[status]}
                               </span>
+                              {/* Section badges — shown when task is assigned to specific sections */}
+                              {task.section_assignments?.length && task.section_assignments.map((sa) => (
+                                <span
+                                  key={sa.section_id}
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium bg-sky-100 text-sky-700"
+                                  aria-label={`班级 ${sa.section_code}`}
+                                >
+                                  {sa.section_code}
+                                </span>
+                              ))}
                               {/* C2: Feedback indicator - shows when teacher has written feedback */}
                               {hasFeedback && (
                                 <span
@@ -468,6 +583,9 @@ export default function TasksPage() {
           )
         })}
       </div>
+
+      {/* §4.5 个性化练习推荐区 */}
+      <PersonalizedPracticeRow recommendations={practiceRecs} allTasksDone={allTasksDone} />
     </section>
   )
 }

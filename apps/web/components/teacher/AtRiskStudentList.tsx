@@ -3,6 +3,11 @@
 import Link from 'next/link'
 import { useState, useCallback, useEffect } from 'react'
 import { formatStudentName } from '@/lib/utils'
+import {
+  AtRiskInterventionInline,
+  InterventionTriggerLink,
+  type InterventionSuggestion,
+} from '@/components/ai/TeacherAiSuggestions'
 
 interface AtRiskStudent {
   student_id: string
@@ -236,8 +241,24 @@ function NotifyButton({
 export default function AtRiskStudentList({ students, courseId, onNotify, onDirectNotify, externalNotifyTrigger, nameMap, namesLoading, directNotifyMap }: Props) {
   // Track last notification records in localStorage, keyed by student_id.
   const [notifiedAt, setNotifiedAt] = useState<Record<string, NotificationRecord>>({})
+  // §4.4 per-student inline intervention panel
+  const [openInterventionId, setOpenInterventionId] = useState<string | null>(null)
+  const [interventionSuggestions, setInterventionSuggestions] = useState<Record<string, InterventionSuggestion[]>>({})
 
-  // Load on mount and whenever the parent signals an external notification was made
+  function openIntervention(studentId: string) {
+    setOpenInterventionId((prev) => prev === studentId ? null : studentId)
+    if (!interventionSuggestions[studentId]) {
+      const student = students.find((s) => s.student_id === studentId)
+      const reasons = student?.warning_reasons ?? []
+      setInterventionSuggestions((prev) => ({
+        ...prev,
+        [studentId]: [
+          { text: `该学生存在${reasons.join('、') || '行为异常'}迹象。建议在本周课堂上主动提问，了解其学习困难所在。` },
+          { text: '可以考虑安排一对一答疑时间，或将其加入协作小组，由掌握度较高的同学帮助讲解。' },
+        ],
+      }))
+    }
+  }
   // (e.g. NotifyPanelButton in the score drill-down panel).
   useEffect(() => {
     setNotifiedAt(loadNotifiedAt())
@@ -278,7 +299,8 @@ export default function AtRiskStudentList({ students, courseId, onNotify, onDire
         const lastNotifiedTs = notifRecord?.notifiedAt
 
         return (
-          <li key={s.student_id} className="flex items-center justify-between rounded-lg border bg-white p-4 shadow-sm gap-2">
+          <li key={s.student_id} className="rounded-lg border bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between p-4 gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <div className="relative shrink-0">
                 <div
@@ -362,7 +384,22 @@ export default function AtRiskStudentList({ students, courseId, onNotify, onDire
               >
                 查看学习轨迹
               </Link>
+              {/* §4.4 干预建议触发链接 */}
+              <InterventionTriggerLink onOpen={() => openIntervention(s.student_id)} />
             </div>
+            </div>
+            {/* §4.4 inline 干预建议展开区 */}
+            <AtRiskInterventionInline
+              open={openInterventionId === s.student_id}
+              studentName={displayName}
+              studentId={s.student_id}
+              suggestions={interventionSuggestions[s.student_id] ?? []}
+              onClose={() => setOpenInterventionId(null)}
+              onMessageClick={(id) => {
+                // Delegate to parent compose modal (if wired), fallback to no-op
+                void id
+              }}
+            />
           </li>
         )
       })}

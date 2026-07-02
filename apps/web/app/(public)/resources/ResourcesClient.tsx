@@ -4,8 +4,10 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useSearchParams, useRouter } from 'next/navigation'
+import { CalendarDays, Heart, Target, ChevronDown, X, Search, type LucideIcon } from 'lucide-react'
 import { useUserStore } from '@/lib/store/userStore'
 import { lmsApi } from '@/lib/api/lms'
+import { kgApi } from '@/lib/api/kg'
 import { TrustBadge } from '@/components/ui/TrustBadge'
 import { UploadResourceModal } from '@/components/resources/UploadResourceModal'
 import type { Course } from '@/lib/types/lms'
@@ -13,6 +15,7 @@ import type { Course } from '@/lib/types/lms'
 type ResourceTab = 'all' | 'mine'
 type ResourceTypeFilter = 'all' | 'pdf' | 'video' | 'code'
 type ResourceSortBy = 'relevance' | 'date' | 'bookmarks'
+type CourseOption = Pick<Course, 'id' | 'name'>
 
 const RESOURCE_TYPE_OPTIONS: Array<{ key: ResourceTypeFilter; label: string }> = [
   { key: 'all', label: '全部' },
@@ -21,10 +24,10 @@ const RESOURCE_TYPE_OPTIONS: Array<{ key: ResourceTypeFilter; label: string }> =
   { key: 'code', label: '代码' },
 ]
 
-const RESOURCE_SORT_OPTIONS: Array<{ key: ResourceSortBy; label: string; icon: string }> = [
-  { key: 'relevance', label: '相关度', icon: '🎯' },
-  { key: 'date', label: '最新上传', icon: '📅' },
-  { key: 'bookmarks', label: '最多收藏', icon: '❤️' },
+const RESOURCE_SORT_OPTIONS: Array<{ key: ResourceSortBy; label: string; Icon: LucideIcon }> = [
+  { key: 'relevance', label: '相关度', Icon: Target },
+  { key: 'date', label: '最新上传', Icon: CalendarDays },
+  { key: 'bookmarks', label: '最多收藏', Icon: Heart },
 ]
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -257,6 +260,149 @@ function PreviewModal({
   )
 }
 
+// ── KC Tag Selector ───────────────────────────────────────────────────────────
+
+interface KcTagSelectorProps {
+  options: Array<{ id: string; name: string }>
+  loading: boolean
+  activeId: string
+  courseSelected: boolean
+  onSelect: (id: string) => void
+  onClear: () => void
+}
+
+function KcTagSelector({ options, loading, activeId, courseSelected, onSelect, onClear }: KcTagSelectorProps) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [highlightIndex, setHighlightIndex] = useState(0)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+
+  const filtered = query.trim()
+    ? options.filter((o) => o.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : options
+
+  const activeName = activeId
+    ? (options.find((o) => o.id === activeId)?.name ?? `知识点 …${activeId.slice(-6)}`)
+    : null
+
+  useEffect(() => {
+    if (open) {
+      setHighlightIndex(0)
+      setTimeout(() => searchRef.current?.focus(), 0)
+    } else {
+      setQuery('')
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    function handleClick(e: MouseEvent) {
+      const target = e.target as Node
+      if (triggerRef.current?.contains(target) || listRef.current?.contains(target) || searchRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [open])
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (!open) return
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHighlightIndex((i) => Math.min(i + 1, filtered.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlightIndex((i) => Math.max(i - 1, 0)) }
+    else if (e.key === 'Enter') { e.preventDefault(); const chosen = filtered[highlightIndex]; if (chosen) { onSelect(chosen.id); setOpen(false) } }
+    else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); triggerRef.current?.focus() }
+  }
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const item = list.children[highlightIndex] as HTMLElement | undefined
+    item?.scrollIntoView({ block: 'nearest' })
+  }, [highlightIndex])
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="shrink-0 text-xs text-gray-500">知识点：</span>
+      {activeName && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 border border-orange-300 px-2.5 py-0.5 text-xs font-medium text-orange-700">
+          {activeName}
+          <button type="button" onClick={onClear} aria-label="清除知识点筛选" className="ml-0.5 rounded-full p-0.5 hover:bg-orange-200 transition-colors">
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </span>
+      )}
+      {!activeName && (
+        <div className="relative">
+          <button
+            ref={triggerRef}
+            type="button"
+            disabled={!courseSelected}
+            onClick={() => setOpen((v) => !v)}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            className={[
+              'inline-flex items-center gap-1.5 rounded border px-3 py-1 text-xs transition-colors',
+              !courseSelected
+                ? 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400'
+                : open
+                  ? 'border-orange-400 bg-orange-50 text-orange-700'
+                  : 'border-gray-300 bg-white text-gray-600 hover:border-orange-400 hover:text-orange-600',
+            ].join(' ')}
+          >
+            {loading
+              ? <span className="h-3 w-3 rounded-full border-2 border-orange-400 border-t-transparent animate-spin" aria-hidden="true" />
+              : <Search className="h-3 w-3" aria-hidden="true" />}
+            {!courseSelected ? '请先选择课程' : '筛选知识点'}
+            <ChevronDown className={['h-3 w-3 transition-transform', open ? 'rotate-180' : ''].join(' ')} aria-hidden="true" />
+          </button>
+          {open && (
+            <div className="absolute left-0 top-full z-20 mt-1 w-64 rounded-lg border border-gray-200 bg-white shadow-lg" role="dialog" aria-label="知识点列表">
+              <div className="border-b border-gray-100 p-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => { setQuery(e.target.value); setHighlightIndex(0) }}
+                    onKeyDown={handleKeyDown}
+                    placeholder="搜索知识点…"
+                    className="w-full rounded border border-gray-200 py-1 pl-7 pr-2 text-xs focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-400"
+                    aria-autocomplete="list"
+                    aria-controls="kc-options-list"
+                  />
+                </div>
+              </div>
+              <ul id="kc-options-list" ref={listRef} role="listbox" aria-label="可选知识点" className="max-h-60 overflow-y-auto py-1">
+                {loading ? (
+                  <li className="px-3 py-2 text-xs text-gray-400">加载中…</li>
+                ) : filtered.length === 0 ? (
+                  <li className="px-3 py-2 text-xs text-gray-400">{query ? '没有匹配的知识点' : '该课程暂无知识点'}</li>
+                ) : (
+                  filtered.map((opt, idx) => (
+                    <li key={opt.id} role="option" aria-selected={opt.id === activeId}>
+                      <button
+                        type="button"
+                        onClick={() => { onSelect(opt.id); setOpen(false) }}
+                        onMouseEnter={() => setHighlightIndex(idx)}
+                        className={['w-full px-3 py-1.5 text-left text-xs transition-colors', idx === highlightIndex ? 'bg-orange-50 text-orange-700' : 'text-gray-700 hover:bg-gray-50'].join(' ')}
+                      >
+                        {opt.name}
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export function ResourcesClient() {
@@ -269,7 +415,8 @@ export function ResourcesClient() {
   const [toast, setToast] = useState<string | null>(null)
 
   // Course selector
-  const [courses, setCourses] = useState<Course[]>([])
+  const [courses, setCourses] = useState<CourseOption[]>([])
+  const [coursesLoading, setCoursesLoading] = useState(true)
   const [coursesError, setCoursesError] = useState<string | null>(null)
   const [selectedCourseId, setSelectedCourseId] = useState<string>('')
   const [courseInput, setCourseInput] = useState<string>('') // fallback text input
@@ -307,9 +454,10 @@ export function ResourcesClient() {
   // kc_id param maps to community-api GET /resources?kc_id=<uuid>
   const kcFromUrl = searchParams.get('kc') ?? ''
   const initialKc = UUID_RE.test(kcFromUrl) ? kcFromUrl : ''
-  const [kcFilterInput, setKcFilterInput] = useState<string>(initialKc)
   const [activeKcId, setActiveKcId] = useState<string>(initialKc)
-  const [kcFilterError, setKcFilterError] = useState<string>('')
+  // KC selector popover state
+  const [kcOptions, setKcOptions] = useState<Array<{ id: string; name: string }>>([])
+  const [kcOptionsLoading, setKcOptionsLoading] = useState(false)
 
   // Resources — paginated, PAGE_SIZE items per page
   const [resources, setResources] = useState<ApiResource[]>([])
@@ -326,16 +474,28 @@ export function ResourcesClient() {
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set())
   const [bookmarkPending, setBookmarkPending] = useState<Set<string>>(new Set())
 
-  // Load courses on mount
+  // Load public course options on mount. /resources is public, so this cannot
+  // depend on the authenticated /api/lms/courses endpoint.
   useEffect(() => {
-    lmsApi.getCourses().then((list) => {
-      setCourses(list)
-      if (list.length > 0) {
+    let cancelled = false
+    lmsApi.getAllPublishedCourses()
+      .then((list) => {
+        if (cancelled) return
+        setCourses(list)
         setSelectedCourseId(list[0]?.id ?? '')
-      }
-    }).catch(() => {
-      setCoursesError('课程列表加载失败，请手动输入课程 ID')
-    })
+      })
+      .catch(() => {
+        if (cancelled) return
+        setCourses([])
+        setSelectedCourseId('')
+        setCoursesError('课程列表加载失败，请手动输入课程 ID')
+      })
+      .finally(() => {
+        if (!cancelled) setCoursesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const fetchResources = useCallback(async (courseId: string, kcId?: string, page = 1) => {
@@ -392,8 +552,13 @@ export function ResourcesClient() {
 
   // Auto-fetch when selectedCourseId or activeKcId changes (always from page 1)
   useEffect(() => {
-    if (selectedCourseId) {
-      void fetchResources(selectedCourseId, activeKcId || undefined, 1)
+    if (!selectedCourseId) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void fetchResources(selectedCourseId, activeKcId || undefined, 1)
+    })
+    return () => {
+      cancelled = true
     }
   }, [selectedCourseId, activeKcId, fetchResources])
 
@@ -406,26 +571,33 @@ export function ResourcesClient() {
 
   const effectiveCourseId = coursesError ? courseInput : selectedCourseId
 
-  function applyKcFilter() {
-    const trimmed = kcFilterInput.trim()
-    if (!trimmed) {
-      setActiveKcId('')
-      setKcFilterError('')
+  // Load KC options when course changes
+  useEffect(() => {
+    if (!selectedCourseId) {
+      setKcOptions([])
       return
     }
-    if (!UUID_RE.test(trimmed)) {
-      setKcFilterError('请输入有效的知识点编号')
-      return
-    }
-    setKcFilterError('')
-    setActiveKcId(trimmed)
-  }
-
-  function clearKcFilter() {
-    setKcFilterInput('')
     setActiveKcId('')
-    setKcFilterError('')
-  }
+    setKcOptions([])
+    setKcOptionsLoading(true)
+    let cancelled = false
+    kgApi
+      .getGraph({ course_id: selectedCourseId, max_nodes: 200 })
+      .then((graph) => {
+        if (cancelled) return
+        const kcs = graph.nodes
+          .filter((n) => n.entity_type === 'KnowledgeConcept')
+          .map((n) => ({ id: n.id, name: n.name ?? n.description ?? '未命名知识点' }))
+        setKcOptions(kcs)
+      })
+      .catch(() => {
+        if (!cancelled) setKcOptions([])
+      })
+      .finally(() => {
+        if (!cancelled) setKcOptionsLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [selectedCourseId])
 
   async function handleBookmarkToggle(resourceId: string) {
     if (!user) return
@@ -536,10 +708,13 @@ export function ResourcesClient() {
                 id="course-select"
                 value={selectedCourseId}
                 onChange={(e) => setSelectedCourseId(e.target.value)}
+                disabled={coursesLoading || courses.length === 0}
                 className="rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white min-w-[180px]"
               >
-                {courses.length === 0 ? (
+                {coursesLoading ? (
                   <option value="">加载中…</option>
+                ) : courses.length === 0 ? (
+                  <option value="">暂无可浏览课程</option>
                 ) : (
                   courses.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -635,7 +810,7 @@ export function ResourcesClient() {
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200',
               ].join(' ')}
             >
-              <span className="mr-1" aria-hidden="true">{opt.icon}</span>
+              <opt.Icon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden="true" />
               {opt.label}
               {isActive && (
                 <motion.span
@@ -649,66 +824,15 @@ export function ResourcesClient() {
         })}
       </div>
 
-      {/* KC filter — filters resources by associated knowledge concept (kc_id param) */}
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-1 min-w-0 flex-col gap-1">
-          <label htmlFor="kc-filter-input" className="text-xs font-medium text-gray-600">
-            按知识点筛选
-            <span className="ml-1 font-normal text-gray-400">（可选，输入知识点编号）</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id="kc-filter-input"
-              type="text"
-              value={kcFilterInput}
-              onChange={(e) => {
-                setKcFilterInput(e.target.value)
-                if (kcFilterError) setKcFilterError('')
-              }}
-              onKeyDown={(e) => { if (e.key === 'Enter') applyKcFilter() }}
-              placeholder="例如：3f2a1b4c-0000-0000-0000-000000000000"
-              aria-describedby={kcFilterError ? 'kc-filter-err' : 'kc-filter-hint'}
-              aria-invalid={!!kcFilterError}
-              className={[
-                'flex-1 rounded border px-3 py-1.5 text-sm focus:outline-none focus:ring-2',
-                kcFilterError
-                  ? 'border-red-400 focus:ring-red-400'
-                  : activeKcId
-                    ? 'border-orange-400 bg-orange-50 focus:ring-orange-400'
-                    : 'border-gray-300 focus:ring-orange-400',
-              ].join(' ')}
-            />
-            <button
-              type="button"
-              onClick={applyKcFilter}
-              className="shrink-0 rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:border-orange-400 hover:text-orange-600 transition-colors"
-            >
-              筛选
-            </button>
-            {activeKcId && (
-              <button
-                type="button"
-                onClick={clearKcFilter}
-                aria-label="清除知识点筛选"
-                className="shrink-0 rounded border border-gray-200 px-2 py-1.5 text-xs text-gray-500 hover:border-red-300 hover:text-red-500 transition-colors"
-              >
-                清除
-              </button>
-            )}
-          </div>
-          {kcFilterError ? (
-            <p id="kc-filter-err" role="alert" className="text-xs text-red-600">{kcFilterError}</p>
-          ) : activeKcId ? (
-            <p id="kc-filter-hint" className="text-xs text-orange-600">
-              已筛选：与所选知识点相关的资源
-            </p>
-          ) : (
-            <p id="kc-filter-hint" className="text-xs text-gray-400">
-              可从知识图谱页面复制知识点 ID 后粘贴到此处
-            </p>
-          )}
-        </div>
-      </div>
+      {/* KC filter — tag selector */}
+      <KcTagSelector
+        options={kcOptions}
+        loading={kcOptionsLoading}
+        activeId={activeKcId}
+        courseSelected={!!selectedCourseId}
+        onSelect={(id) => setActiveKcId(id)}
+        onClear={() => setActiveKcId('')}
+      />
 
       {/* Resource list */}
       {loadingResources ? (
@@ -723,7 +847,9 @@ export function ResourcesClient() {
         </ul>
       ) : !effectiveCourseId ? (
         <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
-          <p className="text-sm text-gray-500">请选择课程以查看资源</p>
+          <p className="text-sm text-gray-500">
+            {courses.length === 0 && !coursesError ? '暂无可浏览课程' : '请选择课程以查看资源'}
+          </p>
         </div>
       ) : displayedResources.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
@@ -733,7 +859,7 @@ export function ResourcesClient() {
               <p className="mt-1 text-xs text-gray-400">所选知识点暂无已关联的已审核资源</p>
               <button
                 type="button"
-                onClick={clearKcFilter}
+                onClick={() => setActiveKcId('')}
                 className="mt-3 text-xs text-orange-600 hover:underline"
               >
                 清除筛选，查看全部资源
@@ -771,31 +897,28 @@ export function ResourcesClient() {
                 <p className="mt-2 text-xs text-gray-500 line-clamp-2">{r.description}</p>
               )}
 
-              {/* KC chips — clicking a chip applies the KC filter for that knowledge concept.
-                  related_kcs contains UUID strings (community-api GET /resources response).
-                  Chips are displayed as truncated UUID8 with full UUID in title tooltip.
-                  Clicking sets kcFilterInput + activeKcId matching the behaviour of the
-                  "按知识点筛选" input above, so the user can drill into a specific KC. */}
+              {/* KC chips — clicking a chip applies the KC filter. Chip label resolves
+                  the UUID to a human-readable knowledge concept name via kcOptions. */}
               {r.related_kcs && r.related_kcs.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1" aria-label="关联知识点">
-                  {r.related_kcs.slice(0, 4).map((kcId) => (
-                    <button
-                      key={kcId}
-                      type="button"
-                      title={kcId}
-                      aria-label={`按知识点筛选`}
-                      onClick={() => {
-                        setKcFilterInput(kcId)
-                        setActiveKcId(kcId)
-                        setKcFilterError('')
-                        // Scroll to top so user sees the filter applied
-                        window.scrollTo({ top: 0, behavior: 'smooth' })
-                      }}
-                      className="inline-flex items-center rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-medium text-orange-700 hover:bg-orange-100 hover:border-orange-400 transition-colors"
-                    >
-                      知识点
-                    </button>
-                  ))}
+                  {r.related_kcs.slice(0, 4).map((kcId) => {
+                    const kcName = kcOptions.find((o) => o.id === kcId)?.name
+                    return (
+                      <button
+                        key={kcId}
+                        type="button"
+                        title={kcName ?? kcId}
+                        aria-label={`按「${kcName ?? '知识点'}」筛选`}
+                        onClick={() => {
+                          setActiveKcId(kcId)
+                          window.scrollTo({ top: 0, behavior: 'smooth' })
+                        }}
+                        className="inline-flex items-center rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-medium text-orange-700 hover:bg-orange-100 hover:border-orange-400 transition-colors"
+                      >
+                        {kcName ?? '知识点'}
+                      </button>
+                    )
+                  })}
                   {r.related_kcs.length > 4 && (
                     <span className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-500">
                       +{r.related_kcs.length - 4}

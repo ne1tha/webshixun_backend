@@ -18,6 +18,16 @@ import { useRouter, useParams } from 'next/navigation'
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
+import {
+  ChartColumn,
+  CheckSquare,
+  ClipboardList,
+  Code2,
+  FileText,
+  Video,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { lmsApi } from '@/lib/api/lms'
 import { useUserStore } from '@/lib/store'
 import type { TaskType } from '@/lib/types/lms'
@@ -33,7 +43,7 @@ const MonacoEditor = dynamic(
 
 interface TaskTypeConfig {
   label: string
-  emoji: string
+  Icon: LucideIcon
   description: string
   hasRubric: boolean
   hasStarterCode: boolean
@@ -43,7 +53,7 @@ interface TaskTypeConfig {
 const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   assignment: {
     label: '作业',
-    emoji: '💻',
+    Icon: Code2,
     description: '代码/文本提交，支持 AI 自动批改',
     hasRubric: true,
     hasStarterCode: true,
@@ -51,7 +61,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   quiz: {
     label: '测验',
-    emoji: '📝',
+    Icon: CheckSquare,
     description: '计时代码测验，AI 自动评分',
     hasRubric: true,
     hasStarterCode: true,
@@ -59,7 +69,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   video: {
     label: '视频',
-    emoji: '🎬',
+    Icon: Video,
     description: '学生观看视频，系统追踪观看进度',
     hasRubric: false,
     hasStarterCode: false,
@@ -67,7 +77,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   document: {
     label: '文档',
-    emoji: '📄',
+    Icon: FileText,
     description: '学生上传文档，教师手动批改',
     hasRubric: false,
     hasStarterCode: false,
@@ -75,7 +85,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   report: {
     label: '报告',
-    emoji: '📊',
+    Icon: ChartColumn,
     description: '项目报告提交，支持 AI 语义分析',
     hasRubric: true,
     hasStarterCode: false,
@@ -83,7 +93,7 @@ const TASK_TYPE_CONFIG: Record<TaskType, TaskTypeConfig> = {
   },
   exam: {
     label: '考试',
-    emoji: '📋',
+    Icon: ClipboardList,
     description: '正式考试，限时作答，AI 辅助批改',
     hasRubric: true,
     hasStarterCode: false,
@@ -224,7 +234,7 @@ function VideoConfigFields({ videoUrl, onVideoUrlChange, disabled, courseId }: V
                   className="rounded p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
                   aria-label="关闭上传面板"
                 >
-                  ✕
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto px-5 py-5">
@@ -351,7 +361,7 @@ function Toast({ message, type, onDismiss }: ToastProps) {
         aria-label="关闭提示"
         className="ml-2 opacity-80 hover:opacity-100"
       >
-        ✕
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </motion.div>
   )
@@ -583,7 +593,7 @@ export default function EditTaskPage() {
         <section className="rounded-lg border bg-white p-5 space-y-2">
           <h2 className="text-sm font-semibold text-neutral-700">任务类型</h2>
           <div className="flex items-center gap-2">
-            <span className="text-lg" aria-hidden="true">{cfg.emoji}</span>
+            <cfg.Icon className="h-5 w-5" aria-hidden="true" />
             <span className="text-sm font-medium text-neutral-800">{cfg.label}</span>
             <span className="text-xs text-neutral-400">— {cfg.description}</span>
           </div>

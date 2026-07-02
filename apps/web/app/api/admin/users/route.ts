@@ -13,7 +13,7 @@ const LMS_BASE = process.env.API_BASE_URL || 'http://localhost:18000'
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const token = await getAccessToken()
   if (!token) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: '无权限执行此操作' }, { status: 401 })
   }
 
   const { searchParams } = req.nextUrl
@@ -31,21 +31,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
     })
   } catch {
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
+    return NextResponse.json({ error: '服务暂时不可用，请稍后重试' }, { status: 502 })
   }
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const token = await getAccessToken()
   if (!token) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: '无权限执行此操作' }, { status: 401 })
   }
 
   let body: unknown
   try {
     body = await req.json()
   } catch {
-    return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
+    return NextResponse.json({ error: '请求数据有误，请检查后重试' }, { status: 400 })
   }
 
   try {
@@ -63,6 +63,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
     })
   } catch {
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
+    return NextResponse.json({ error: '服务暂时不可用，请稍后重试' }, { status: 502 })
   }
 }

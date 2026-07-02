@@ -33,11 +33,14 @@ export async function GET(request: NextRequest) {
     })
 
     if (!response.ok) {
-      const errorText = await response.text()
-      return NextResponse.json(
-        { error: errorText || 'Failed to fetch review queue' },
-        { status: response.status }
-      )
+      const status = response.status;
+      await response.text().catch(() => {});
+      let error = '操作失败，请稍后重试';
+      if (status === 401 || status === 403) error = '无权限执行此操作';
+      else if (status === 404) error = '请求的内容不存在';
+      else if (status === 422) error = '请求数据有误，请检查后重试';
+      else if (status >= 500) error = '服务暂时不可用，请稍后重试';
+      return NextResponse.json({ error }, { status })
     }
 
     const data = await response.json()

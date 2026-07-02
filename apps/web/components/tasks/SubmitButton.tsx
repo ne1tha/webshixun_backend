@@ -1,6 +1,7 @@
 'use client'
 
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { Check } from 'lucide-react'
 
 type SubmitState = 'idle' | 'submitted' | 'grading' | 'graded' | 'returned' | 'failed'
 
@@ -108,7 +109,10 @@ export default function SubmitButton({ state, disabled, disabledReason, failReas
               layout
               className="rounded bg-green-100 px-5 py-2 text-sm font-medium text-green-700"
             >
-              已批改 ✓
+              <span className="inline-flex items-center gap-1">
+                已批改
+                <Check className="h-4 w-4" aria-hidden="true" />
+              </span>
             </motion.div>
           )}
 

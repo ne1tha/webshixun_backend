@@ -468,7 +468,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
               onClick={() => router.push(`/exams/${examSessionId}/reflection`)}
               className="rounded-md border border-orange-600 px-5 py-2 text-sm font-medium text-orange-600 hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
             >
-              开始反思
+              反思本次考试
             </button>
             <button
               onClick={() => router.push('/tasks')}

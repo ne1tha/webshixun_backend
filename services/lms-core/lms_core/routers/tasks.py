@@ -4,10 +4,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
-from ..dependencies import get_task_service, get_video_service
+from ..dependencies import get_task_service, get_video_heatmap_service, get_video_service
 from ..schemas import SubmissionCreateRequest, TaskCreateRequest, VideoEventRequest
 from ..security import CurrentPrincipal, require_roles
-from ..services import TaskService, VideoService
+from ..services import TaskService, VideoHeatmapService, VideoService
 
 task_router = APIRouter(tags=["tasks"])
 video_router = APIRouter(tags=["video"])
@@ -86,4 +86,23 @@ async def record_video_event(
         time_from=request.time_from,
         time_to=request.time_to,
         timestamp=request.timestamp,
+    )
+
+
+@video_router.get("/videos/{resource_id}/heatmap")
+async def get_video_heatmap(
+    resource_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("student", "teacher", "admin"))],
+    service: Annotated[VideoHeatmapService, Depends(get_video_heatmap_service)],
+) -> dict[str, object]:
+    """Return hotspot buckets for a video resource.
+
+    Buckets paused/seeked events into 10-second intervals.  Buckets exceeding
+    1.5x the per-resource average are flagged as hotspots (max 5 returned).
+    Results are cached in Kvrocks for 1 hour.
+    """
+    return await service.get_heatmap(
+        resource_id=resource_id,
+        principal_role=principal.role,
+        principal_student_id=principal.student_id,
     )

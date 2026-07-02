@@ -22,7 +22,7 @@ export async function POST(
 
     if (!q1_hardest || !q2_strategy || !q3_resources_needed) {
       return NextResponse.json(
-        { error: 'All three reflection prompts are required' },
+        { error: '请求数据有误，请检查后重试' },
         { status: 400 }
       )
     }
@@ -56,7 +56,7 @@ export async function POST(
   } catch (error) {
     console.error('[exam/reflection] POST error:', error)
     return NextResponse.json(
-      { error: 'Failed to submit reflection' },
+      { error: '服务暂时不可用，请稍后重试' },
       { status: 500 }
     )
   }
@@ -116,7 +116,7 @@ export async function GET(
   } catch (error) {
     console.error('[exam/reflection] GET error:', error)
     return NextResponse.json(
-      { error: 'Failed to fetch reflection status' },
+      { error: '服务暂时不可用，请稍后重试' },
       { status: 500 }
     )
   }

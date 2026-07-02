@@ -1,10 +1,11 @@
 'use client'
 
-import { use, Suspense } from 'react'
+import { use, Suspense, useState, useEffect } from 'react'
 import Link from 'next/link'
 import { lmsApi } from '@/lib/api/lms'
-import type { ExamAnalytics, QuestionType } from '@/lib/types/lms'
+import type { ExamAnalytics, QuestionType, ExamGradingOverview } from '@/lib/types/lms'
 import dynamic from 'next/dynamic'
+import { ExamManagementTabs } from '@/components/teacher/ExamManagementTabs'
 
 const ECharts = dynamic(() => import('echarts-for-react'), { ssr: false })
 
@@ -40,6 +41,18 @@ function getTypeLabel(type: QuestionType): string {
 
 function ExamAnalyticsContent({ examId }: { examId: string }) {
   const analytics = use(lmsApi.getExamAnalytics(examId))
+  const [gradingOverview, setGradingOverview] = useState<ExamGradingOverview | null>(null)
+
+  // Fetch grading progress for tab state
+  useEffect(() => {
+    lmsApi.getExamGradingOverview(examId)
+      .then(setGradingOverview)
+      .catch(() => {}) // Ignore errors, tabs work without progress
+  }, [examId])
+
+  const totalGraded = gradingOverview?.questions.reduce((sum, q) => sum + q.graded_count, 0) ?? 0
+  const totalToGrade = gradingOverview?.questions.reduce((sum, q) => sum + q.total_count, 0) ?? 0
+  const allGraded = totalGraded === totalToGrade && totalToGrade > 0
 
   const chartOption = {
     title: {
@@ -74,17 +87,26 @@ function ExamAnalyticsContent({ examId }: { examId: string }) {
   return (
     <div className="min-h-screen bg-gray-50 p-6">
       <div className="mx-auto max-w-7xl">
+        {/* Tab Navigation */}
+        {gradingOverview ? (
+          <ExamManagementTabs
+            examId={examId}
+            gradingProgress={{ total: totalToGrade, graded: totalGraded }}
+          />
+        ) : (
+          <ExamManagementTabs examId={examId} />
+        )}
+
         {/* Header */}
         <div className="mb-6">
-          <Link
-            href="/teacher/dashboard"
-            className="mb-2 inline-block text-sm text-gray-600 hover:text-gray-900"
-          >
-            ← 返回教师仪表盘
-          </Link>
           <h1 className="text-2xl font-bold text-gray-900">{analytics.exam_title} - 试题分析</h1>
           <p className="mt-1 text-sm text-gray-600">
             参考学生: {analytics.total_students} 人
+            {!allGraded && totalToGrade > 0 && (
+              <span className="ml-2 text-orange-600">
+                （批改中 {totalGraded}/{totalToGrade}，当前为部分数据）
+              </span>
+            )}
           </p>
         </div>
 
@@ -200,6 +222,23 @@ function ExamAnalyticsContent({ examId }: { examId: string }) {
             </div>
           </dl>
         </div>
+
+        {/* Grading incomplete notice */}
+        {!allGraded && totalToGrade > 0 && (
+          <div className="mt-6 rounded-lg border border-orange-200 bg-orange-50 p-4">
+            <div className="flex items-start gap-3">
+              <svg className="h-5 w-5 shrink-0 text-orange-600 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+              </svg>
+              <div className="text-sm text-orange-800">
+                <p className="font-medium mb-1">批改进行中</p>
+                <p>
+                  当前已批改 {totalGraded}/{totalToGrade} 题。客观题（选择/填空）已可统计，主观题（编程/简答）需批改完成后才能计入区分度和难度指标。
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

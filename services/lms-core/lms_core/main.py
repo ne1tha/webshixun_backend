@@ -34,6 +34,10 @@ from .routers import (
     task_router,
     video_router,
 )
+from .routers.academic import academic_router
+from .routers.question_banks import question_banks_router
+from .routers.resources import resources_router
+from .routers.sections import sections_router
 from .settings import AppSettings
 
 log = structlog.get_logger()
@@ -102,6 +106,11 @@ def create_app(
 
     for prefix in ("/internal", "/api/v1/internal"):
         app.include_router(internal_router, prefix=prefix)
+
+    app.include_router(academic_router, prefix="/api/v1")
+    app.include_router(sections_router, prefix="/api/v1")
+    app.include_router(question_banks_router, prefix="/api/v1")
+    app.include_router(resources_router, prefix="/api/v1")
 
     if settings.ENABLE_DEBUG_ENDPOINTS:
         app.include_router(debug_router, prefix="/api/v1")

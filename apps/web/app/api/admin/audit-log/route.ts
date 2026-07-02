@@ -30,6 +30,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
     })
   } catch {
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
+    return NextResponse.json({ error: '服务暂时不可用，请稍后重试' }, { status: 502 })
   }
 }

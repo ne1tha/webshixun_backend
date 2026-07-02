@@ -33,9 +33,15 @@ import dynamic from 'next/dynamic'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { getAccessTokenClient } from '@/lib/auth/cookies'
 import SkipRemediationModal from './SkipRemediationModal'
+import type { HeatmapHotspot } from './VideoHeatmapMarkers'
 
 // WatchedHeatmap — canvas-based segment bar. Dynamic to avoid SSR canvas issues.
 const WatchedHeatmap = dynamic(() => import('@/components/video/WatchedHeatmap'), {
+  ssr: false,
+})
+
+// VideoHeatmapMarkers — hotspot diamond markers overlay
+const VideoHeatmapMarkers = dynamic(() => import('@/components/video/VideoHeatmapMarkers'), {
   ssr: false,
 })
 
@@ -340,8 +346,31 @@ export default function UnifiedVideoPlayer({
   const [skipModalOpen, setSkipModalOpen] = useState(false)
   const [lastSkipDelta, setLastSkipDelta] = useState(0)
 
+  // Hotspot heatmap data (fetched once per resourceId)
+  const [heatmapHotspots, setHeatmapHotspots] = useState<HeatmapHotspot[]>([])
+  const [heatmapDuration, setHeatmapDuration] = useState(0)
+
   // xAPI throttle
   const lastXapiRef = useRef(0)
+
+  // Fetch hotspot heatmap once per resourceId (only resource pages, not task pages)
+  useEffect(() => {
+    if (!resourceId) return
+    const token = getAccessTokenClient()
+    fetch(`/api/v1/videos/${resourceId}/heatmap`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then((data: { hotspots?: HeatmapHotspot[]; duration_seconds?: number } | null) => {
+        if (data?.hotspots && data.hotspots.length > 0) {
+          setHeatmapHotspots(data.hotspots)
+          setHeatmapDuration(data.duration_seconds ?? 0)
+        }
+      })
+      .catch(() => {
+        // Silent — heatmap is optional; must never break playback
+      })
+  }, [resourceId])
 
   // KC tooltip
   const [hoveredKcIndex, setHoveredKcIndex] = useState<number | null>(null)
@@ -670,6 +699,17 @@ export default function UnifiedVideoPlayer({
             duration={duration}
             height={8}
           />
+
+          {/* Hotspot markers — only rendered when heatmap data is available */}
+          {heatmapHotspots.length > 0 && (
+            <VideoHeatmapMarkers
+              hotspots={heatmapHotspots}
+              duration={heatmapDuration > 0 ? heatmapDuration : duration}
+              playing={playing}
+              onSeek={handleSeek}
+              onPause={() => { videoRef.current?.pause() }}
+            />
+          )}
 
           {/* KC timeline markers */}
           {kcTimeline.length > 0 && (

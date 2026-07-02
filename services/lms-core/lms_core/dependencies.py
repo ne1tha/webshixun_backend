@@ -12,6 +12,7 @@ from .services import (
     CourseService,
     LearnerStateService,
     TaskService,
+    VideoHeatmapService,
     VideoService,
 )
 from .settings import AppSettings
@@ -57,6 +58,11 @@ async def get_learner_state_service(request: Request) -> AsyncIterator[LearnerSt
 async def get_video_service(request: Request) -> AsyncIterator[VideoService]:
     async for session in get_db_session(request):
         yield VideoService(session)
+
+
+async def get_video_heatmap_service(request: Request) -> AsyncIterator[VideoHeatmapService]:
+    async for session in get_db_session(request):
+        yield VideoHeatmapService(session, get_settings(request))
 
 
 async def get_analytics_service(request: Request) -> AsyncIterator[AnalyticsService]:

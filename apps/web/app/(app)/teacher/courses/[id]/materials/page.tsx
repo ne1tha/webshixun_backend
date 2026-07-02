@@ -41,6 +41,8 @@ import { MaterialUploader } from '@/components/teacher/MaterialUploader'
 const POLL_INTERVAL_MS = 8_000
 const TOAST_TTL_MS = 6_000
 const STORAGE_KEY = (courseId: string) => `edu_platform:materials:${courseId}`
+const KG_BANNER_KEY = (courseId: string) => `kg-banner-dismissed-${courseId}`
+const KG_BANNER_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
 
 const ALLOWED_MIME: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -179,6 +181,59 @@ function StatusBadge({ status }: { status: DocStatus }) {
       )}
       {STATUS_LABEL[status]}
     </span>
+  )
+}
+
+// ── KG Generation Banner ──────────────────────────────────────────────────────
+
+interface KgGenerationBannerProps {
+  courseId: string
+  onDismiss: () => void
+}
+
+function KgGenerationBanner({ courseId, onDismiss }: KgGenerationBannerProps) {
+  const prefersReducedMotion = useReducedMotion()
+
+  return (
+    <motion.div
+      initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+      transition={{ type: 'tween', duration: 0.2 }}
+      role="status"
+      className="mb-4 flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-3"
+    >
+      <div className="flex items-start gap-3 flex-1">
+        <svg className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <div className="flex-1">
+          <p className="text-sm font-medium text-blue-900">
+            知识图谱已自动生成
+          </p>
+          <p className="mt-0.5 text-xs text-blue-700">
+            建议审核节点关系的准确性，确保学生看到正确的知识点依赖
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 ml-4 shrink-0">
+        <Link
+          href={`/teacher/knowledge-graph/edit?course_id=${encodeURIComponent(courseId)}`}
+          className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+        >
+          审核知识图谱
+        </Link>
+        <button
+          onClick={onDismiss}
+          aria-label="关闭提示"
+          className="rounded p-1 text-blue-400 hover:text-blue-600 transition-colors"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </motion.div>
   )
 }
 
@@ -575,6 +630,9 @@ export default function CourseMaterialsPage({
   const [toasts, setToasts] = useState<Toast[]>([])
   const toastCounter = useRef(0)
 
+  // KG generation banner state
+  const [showKgBanner, setShowKgBanner] = useState(false)
+
   const prefersReducedMotion = useReducedMotion()
 
   // ── Resolve params ─────────────────────────────────────────────────────────
@@ -600,6 +658,50 @@ export default function CourseMaterialsPage({
   useEffect(() => {
     if (courseId) saveMaterials(courseId, materials)
   }, [courseId, materials])
+
+  // ── KG banner logic ────────────────────────────────────────────────────────
+  // Show banner when at least one material is processed and banner not dismissed
+  useEffect(() => {
+    if (!courseId) return
+
+    const hasProcessed = materials.some((m) => m.doc_status === 'processed')
+    if (!hasProcessed) {
+      setShowKgBanner(false)
+      return
+    }
+
+    try {
+      const dismissedRaw = localStorage.getItem(KG_BANNER_KEY(courseId))
+      if (!dismissedRaw) {
+        setShowKgBanner(true)
+        return
+      }
+
+      const dismissed = JSON.parse(dismissedRaw) as { timestamp: number }
+      const elapsed = Date.now() - dismissed.timestamp
+      if (elapsed > KG_BANNER_TTL_MS) {
+        // Expired, remove and show
+        localStorage.removeItem(KG_BANNER_KEY(courseId))
+        setShowKgBanner(true)
+      } else {
+        setShowKgBanner(false)
+      }
+    } catch {
+      setShowKgBanner(true)
+    }
+  }, [courseId, materials])
+
+  const dismissKgBanner = useCallback(() => {
+    setShowKgBanner(false)
+    try {
+      localStorage.setItem(
+        KG_BANNER_KEY(courseId),
+        JSON.stringify({ timestamp: Date.now() })
+      )
+    } catch {
+      // localStorage unavailable
+    }
+  }, [courseId])
 
   // ── Toast helpers ──────────────────────────────────────────────────────────
   const addToast = useCallback((
@@ -764,19 +866,33 @@ export default function CourseMaterialsPage({
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-xl font-semibold text-gray-900">课程材料管理</h1>
 
-          {/* Upload button — opens the batch uploader sheet */}
-          <motion.button
-            onClick={() => setSheetOpen(true)}
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            className="inline-flex items-center gap-2 rounded-md bg-orange-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 shrink-0"
-          >
-            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-            </svg>
-            上传文件
-          </motion.button>
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Manage Knowledge Graph button */}
+            <Link
+              href={`/teacher/knowledge-graph/edit?course_id=${encodeURIComponent(courseId)}`}
+              className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 transition-colors"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <circle cx="9" cy="9" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
+                <path strokeLinecap="round" d="M12 9l4.5-2M9 12l-1 5" />
+              </svg>
+              管理知识图谱
+            </Link>
+
+            {/* Upload button — opens the batch uploader sheet */}
+            <motion.button
+              onClick={() => setSheetOpen(true)}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+              className="inline-flex items-center gap-2 rounded-md bg-orange-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600"
+            >
+              <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+              </svg>
+              上传文件
+            </motion.button>
+          </div>
         </div>
       </div>
 
@@ -817,6 +933,13 @@ export default function CourseMaterialsPage({
               </svg>
             </button>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* KG generation banner */}
+      <AnimatePresence>
+        {showKgBanner && (
+          <KgGenerationBanner courseId={courseId} onDismiss={dismissKgBanner} />
         )}
       </AnimatePresence>
 

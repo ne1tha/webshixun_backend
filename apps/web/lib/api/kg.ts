@@ -5,12 +5,13 @@ import type {
   MaterialListResponse,
   MaterialKCsResponse,
 } from '../types/kg'
+import { throwApiError } from '../utils/apiErrors'
 
 const BASE = '/api/kg'
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, { credentials: 'include', ...init })
-  if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+  if (!res.ok) throwApiError(res.status)
   return res.json() as Promise<T>
 }
 
@@ -21,12 +22,14 @@ export const kgApi = {
     max_depth?: number
     max_nodes?: number
     student_id?: string
+    section_id?: string
   }): Promise<KgGraph> => {
     const q = new URLSearchParams({ course_id: params.course_id })
     if (params.label) q.set('label', params.label)
     if (params.max_depth !== undefined) q.set('max_depth', String(params.max_depth))
     if (params.max_nodes !== undefined) q.set('max_nodes', String(params.max_nodes))
     if (params.student_id) q.set('student_id', params.student_id)
+    if (params.section_id) q.set('section_id', params.section_id)
     return req(`/graph?${q}`)
   },
 
@@ -105,6 +108,60 @@ export const kgApi = {
       credentials: 'include',
     })
     if (!res.ok && res.status !== 404) {
+      throw Object.assign(new Error(res.statusText), { status: res.status })
+    }
+  },
+
+  // Node CRUD for graph editing
+  createNode: async (data: {
+    course_id: string
+    name: string
+    description?: string
+    entity_type?: 'KnowledgeConcept' | 'CodeExample' | 'ErrorType'
+  }): Promise<any> => req('/nodes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+
+  updateNode: async (nodeId: string, data: {
+    name?: string
+    description?: string
+    entity_type?: 'KnowledgeConcept' | 'CodeExample' | 'ErrorType'
+  }): Promise<any> => req(`/nodes/${encodeURIComponent(nodeId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+
+  deleteNode: async (nodeId: string): Promise<void> => {
+    const res = await fetch(`${BASE}/nodes/${encodeURIComponent(nodeId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    })
+    if (!res.ok && res.status !== 204) {
+      throw Object.assign(new Error(res.statusText), { status: res.status })
+    }
+  },
+
+  // Relation CRUD
+  createRelation: async (data: {
+    source_node_id: string
+    target_node_id: string
+    relation_type: 'PREREQUISITE_OF' | 'DEMONSTRATES' | 'SOLVES' | 'RELATED_TO'
+    weight?: number
+  }): Promise<any> => req('/relations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+
+  deleteRelation: async (relationId: string): Promise<void> => {
+    const res = await fetch(`${BASE}/relations/${encodeURIComponent(relationId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    })
+    if (!res.ok && res.status !== 204) {
       throw Object.assign(new Error(res.statusText), { status: res.status })
     }
   },

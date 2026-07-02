@@ -1,0 +1,494 @@
+[
+  {
+    "file": "apps/web/lib/api/lms.ts",
+    "api": "req() helper (all lmsApi methods)",
+    "errorHandling": {
+      "catchBlock": "if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })",
+      "userMessage": "HTTP statusText (e.g. 'Unauthorized', 'Not Found', 'Internal Server Error')",
+      "fallbackMessage": "None - throws immediately",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 7
+  },
+  {
+    "file": "apps/web/lib/api/kg.ts",
+    "api": "req() helper (all kgApi methods)",
+    "errorHandling": {
+      "catchBlock": "if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })",
+      "userMessage": "HTTP statusText",
+      "fallbackMessage": "None",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 13
+  },
+  {
+    "file": "apps/web/lib/api/ai-tutor.ts",
+    "api": "req() helper (all aiTutorApi methods)",
+    "errorHandling": {
+      "catchBlock": "if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })",
+      "userMessage": "HTTP statusText",
+      "fallbackMessage": "None",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 7
+  },
+  {
+    "file": "apps/web/lib/api/community.ts",
+    "api": "req() and discReq() helpers",
+    "errorHandling": {
+      "catchBlock": "if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })",
+      "userMessage": "HTTP statusText",
+      "fallbackMessage": "None",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 15
+  },
+  {
+    "file": "apps/web/app/(app)/dashboard/page.tsx",
+    "api": "lmsApi.getCourses() and parallel data loading",
+    "errorHandling": {
+      "catchBlock": "catch (e) { setError(e instanceof Error ? e.message : '加载失败') }",
+      "userMessage": "error.message or '加载失败'",
+      "fallbackMessage": "'加载失败'",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 1772
+  },
+  {
+    "file": "apps/web/app/(app)/dashboard/page.tsx",
+    "api": "lmsApi.getStudentEnrollments() - attendance banner",
+    "errorHandling": {
+      "catchBlock": "catch { /* Non-fatal: dashboard degrades gracefully if attendance API is unavailable */ }",
+      "userMessage": "None - silent failure",
+      "fallbackMessage": "None - component doesn't render",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 124
+  },
+  {
+    "file": "apps/web/app/(app)/dashboard/page.tsx",
+    "api": "Dashboard error state render",
+    "errorHandling": {
+      "catchBlock": "N/A - renders error state",
+      "userMessage": "{error}",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 1789
+  },
+  {
+    "file": "apps/web/app/(app)/teacher/exams/generate/page.tsx",
+    "api": "Fetch question bank",
+    "errorHandling": {
+      "catchBlock": ".catch(() => setError('题库加载失败，请稍后重试'))",
+      "userMessage": "'题库加载失败，请稍后重试'",
+      "fallbackMessage": "'题库加载失败，请稍后重试'",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 151
+  },
+  {
+    "file": "apps/web/app/(app)/teacher/exams/generate/page.tsx",
+    "api": "lmsApi.getCourses()",
+    "errorHandling": {
+      "catchBlock": ".catch(() => setError('加载课程失败'))",
+      "userMessage": "'加载课程失败'",
+      "fallbackMessage": "'加载课程失败'",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 164
+  },
+  {
+    "file": "apps/web/app/(app)/teacher/exams/generate/page.tsx",
+    "api": "lmsApi.getExamList()",
+    "errorHandling": {
+      "catchBlock": ".catch(() => setCompletedExams([]))",
+      "userMessage": "None - silent failure with empty array",
+      "fallbackMessage": "Empty array",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 170
+  },
+  {
+    "file": "apps/web/app/(app)/teacher/exams/generate/page.tsx",
+    "api": "lmsApi.generateExam() - 403 permission error",
+    "errorHandling": {
+      "catchBlock": "catch (err) { const e = err as { status?: number }; if (e?.status === 403) { setError('无权限：仅教师可生成考卷') } }",
+      "userMessage": "'无权限：仅教师可生成考卷'",
+      "fallbackMessage": "None",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 259
+  },
+  {
+    "file": "apps/web/app/(app)/teacher/exams/generate/page.tsx",
+    "api": "lmsApi.generateExam() - 422 insufficient questions",
+    "errorHandling": {
+      "catchBlock": "catch (err) { if (e?.status === 422) { setError('题库中符合条件的题目数量不足，请放宽筛选条件后重试') } }",
+      "userMessage": "'题库中符合条件的题目数量不足，请放宽筛选条件后重试'",
+      "fallbackMessage": "None",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 284
+  },
+  {
+    "file": "apps/web/app/(app)/courses/[id]/attendance/page.tsx",
+    "api": "Load attendance records",
+    "errorHandling": {
+      "catchBlock": "catch { if (!cancelled) setError('加载出勤记录失败，请稍后刷新重试。') }",
+      "userMessage": "'加载出勤记录失败，请稍后刷新重试。'",
+      "fallbackMessage": "'加载出勤记录失败，请稍后刷新重试。'",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 89
+  },
+  {
+    "file": "apps/web/app/(app)/profile/page.tsx",
+    "api": "lmsApi.getStudentAchievements()",
+    "errorHandling": {
+      "catchBlock": ".catch(() => { /* non-fatal — badges are enhancement */ })",
+      "userMessage": "None - silent failure",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 78
+  },
+  {
+    "file": "apps/web/app/(app)/profile/page.tsx",
+    "api": "Main profile data load",
+    "errorHandling": {
+      "catchBlock": "catch (e: unknown) { setError(e instanceof Error ? e.message : '加载失败') }",
+      "userMessage": "error.message or '加载失败'",
+      "fallbackMessage": "'加载失败'",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 145
+  },
+  {
+    "file": "apps/web/app/(public)/resources/[id]/page.tsx",
+    "api": "Fetch resource KCs (name resolution)",
+    "errorHandling": {
+      "catchBlock": ".catch(() => { /* graceful — show UUIDs as fallback */ })",
+      "userMessage": "None - shows raw UUIDs instead of names",
+      "fallbackMessage": "Shows UUID strings",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 56
+  },
+  {
+    "file": "apps/web/app/(public)/resources/[id]/page.tsx",
+    "api": "Fetch resource bookmark status",
+    "errorHandling": {
+      "catchBlock": ".catch(() => setFetchErr(true))",
+      "userMessage": "Sets boolean flag - no message shown",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 64
+  },
+  {
+    "file": "apps/web/app/(public)/resources/[id]/page.tsx",
+    "api": "Main resource fetch",
+    "errorHandling": {
+      "catchBlock": ".catch((e: Error) => setError(e.message))",
+      "userMessage": "error.message",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 72
+  },
+  {
+    "file": "apps/web/app/(public)/courses/[id]/page.tsx",
+    "api": "lmsApi.getCourse()",
+    "errorHandling": {
+      "catchBlock": "catch { /* non-fatal */ }",
+      "userMessage": "None - silent failure",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 27
+  },
+  {
+    "file": "apps/web/app/(auth)/auth/verify-email/page.tsx",
+    "api": "POST /api/auth/verify-email",
+    "errorHandling": {
+      "catchBlock": "const data = await res.json().catch(() => ({})) as { detail?: string }; setErrorMsg(data.detail ?? '验证码无效，请重试')",
+      "userMessage": "Backend detail or '验证码无效，请重试'",
+      "fallbackMessage": "'验证码无效，请重试'",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 45
+  },
+  {
+    "file": "apps/web/app/(auth)/auth/verify-email/page.tsx",
+    "api": "Network error catch",
+    "errorHandling": {
+      "catchBlock": "catch { setErrorMsg('网络错误，请稍后重试') }",
+      "userMessage": "'网络错误，请稍后重试'",
+      "fallbackMessage": "'网络错误，请稍后重试'",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 49
+  },
+  {
+    "file": "apps/web/app/(auth)/auth/reset-password/page.tsx",
+    "api": "POST /api/auth/reset-password",
+    "errorHandling": {
+      "catchBlock": "const data = await res.json().catch(() => ({})) as { detail?: string; attempts_left?: number }",
+      "userMessage": "Backend detail + attempts_left",
+      "fallbackMessage": "Empty object {}",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 68
+  },
+  {
+    "file": "apps/web/app/(auth)/auth/forgot-password/page.tsx",
+    "api": "POST /api/auth/forgot-password",
+    "errorHandling": {
+      "catchBlock": "catch { /* Intentionally swallow upstream errors. The client always sees 200. */ }",
+      "userMessage": "None - always success message",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 52
+  },
+  {
+    "file": "apps/web/app/(auth)/auth/login/LoginForm.tsx",
+    "api": "POST /api/auth/login",
+    "errorHandling": {
+      "catchBlock": "const data = await res.json().catch(() => ({})); const respData = await res.json().catch(() => ({})) as { detail?: string }",
+      "userMessage": "Backend detail field",
+      "fallbackMessage": "Empty object {}",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 87
+  },
+  {
+    "file": "apps/web/app/(app)/components/GlobalSearchModal.tsx",
+    "api": "Search courses and tasks",
+    "errorHandling": {
+      "catchBlock": "catch { /* Network error, silently skip */ }",
+      "userMessage": "None - silent failure",
+      "fallbackMessage": "None",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 143
+  },
+  {
+    "file": "apps/web/components/tasks/CodeRunner.tsx",
+    "api": "POST /api/lms/judge/execute",
+    "errorHandling": {
+      "catchBlock": "catch (e) { setError(e instanceof Error ? e.message : '运行失败') }",
+      "userMessage": "error.message or '运行失败'",
+      "fallbackMessage": "'运行失败'",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 63
+  },
+  {
+    "file": "apps/web/components/resources/UploadResourceModal.tsx",
+    "api": "GET /api/kg/graph (KC node fetch)",
+    "errorHandling": {
+      "catchBlock": ".then((res) => { if (!res.ok) throw new Error(res.statusText); return res.json() })",
+      "userMessage": "HTTP statusText on failure, then falls back to UUID input mode",
+      "fallbackMessage": "Fallback to manual UUID entry",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 138
+  },
+  {
+    "file": "apps/web/app/api/exam/[id]/reflection/route.ts",
+    "api": "POST /exam/:id/reflection (BFF proxy)",
+    "errorHandling": {
+      "catchBlock": "console.error('[exam/reflection] POST error:', error); return NextResponse.json({ error: 'Failed to submit reflection' }, { status: 500 })",
+      "userMessage": "'Failed to submit reflection' (English)",
+      "fallbackMessage": "{ error: 'Failed to submit reflection' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 21
+  },
+  {
+    "file": "apps/web/app/api/exam/[id]/reflection/route.ts",
+    "api": "GET /exam/:id/reflection (BFF proxy)",
+    "errorHandling": {
+      "catchBlock": "console.error('[exam/reflection] GET error:', error); return NextResponse.json({ error: 'Failed to fetch reflection status' }, { status: 500 })",
+      "userMessage": "'Failed to fetch reflection status' (English)",
+      "fallbackMessage": "{ error: 'Failed to fetch reflection status' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 35
+  },
+  {
+    "file": "apps/web/app/api/kg/status/[trackId]/route.ts",
+    "api": "GET /kg/status/:trackId (BFF proxy)",
+    "errorHandling": {
+      "catchBlock": "catch { return NextResponse.json({ error: 'LightRAG service unreachable' }, { status: 503 }) }",
+      "userMessage": "'LightRAG service unreachable' (English)",
+      "fallbackMessage": "{ error: 'LightRAG service unreachable' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 15
+  },
+  {
+    "file": "apps/web/app/api/kg/materials/route.ts",
+    "api": "POST /kg/materials (material upload BFF)",
+    "errorHandling": {
+      "catchBlock": "catch { /* network/parse error */ } catch (err) { /* FormData parse error */ }",
+      "userMessage": "Multiple catch blocks, no user message extraction visible",
+      "fallbackMessage": "Unknown",
+      "showsStatusCode": false,
+      "showsRawError": false
+    },
+    "line": 45
+  },
+  {
+    "file": "apps/web/app/api/admin/users/[id]/reset-password/route.ts",
+    "api": "POST /admin/users/:id/reset-password (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch { return NextResponse.json({ error: 'upstream_error' }, { status: 502 }) }",
+      "userMessage": "'upstream_error' (English, vague)",
+      "fallbackMessage": "{ error: 'upstream_error' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 24
+  },
+  {
+    "file": "apps/web/app/api/admin/stats/route.ts",
+    "api": "GET /admin/stats (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch { return NextResponse.json({ error: 'upstream_error' }, { status: 502 }) }",
+      "userMessage": "'upstream_error' (English, vague)",
+      "fallbackMessage": "{ error: 'upstream_error' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 18
+  },
+  {
+    "file": "apps/web/app/api/admin/users/[id]/role/route.ts",
+    "api": "PATCH /admin/users/:id/role (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch { return NextResponse.json({ error: 'invalid_json' }, { status: 400 }) } catch { return NextResponse.json({ error: 'upstream_error' }, { status: 502 }) }",
+      "userMessage": "'invalid_json' or 'upstream_error' (English, vague)",
+      "fallbackMessage": "{ error: 'invalid_json' } or { error: 'upstream_error' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 28
+  },
+  {
+    "file": "apps/web/app/api/lms/upload-file/route.ts",
+    "api": "POST /lms/upload-file (BFF multipart handler)",
+    "errorHandling": {
+      "catchBlock": "catch { return NextResponse.json({ error: 'invalid multipart body' }, { status: 400 }) }",
+      "userMessage": "'invalid multipart body' (English)",
+      "fallbackMessage": "{ error: 'invalid multipart body' }",
+      "showsStatusCode": true,
+      "showsRawError": false
+    },
+    "line": 32
+  },
+  {
+    "file": "apps/web/app/api/exam/[id]/grading/overview/route.ts",
+    "api": "GET /exam/:id/grading/overview (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch (error) { return NextResponse.json({ detail: error instanceof Error ? error.message : 'Internal error' }, { status: 500 }) }",
+      "userMessage": "error.message or 'Internal error' (English)",
+      "fallbackMessage": "'Internal error'",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 28
+  },
+  {
+    "file": "apps/web/app/api/exam/[id]/grading/publish/route.ts",
+    "api": "POST /exam/:id/grading/publish (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch (error) { return NextResponse.json({ detail: error instanceof Error ? error.message : 'Internal error' }, { status: 500 }) }",
+      "userMessage": "error.message or 'Internal error' (English)",
+      "fallbackMessage": "'Internal error'",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 35
+  },
+  {
+    "file": "apps/web/app/api/exam/[id]/grading/question/[questionId]/grade/route.ts",
+    "api": "POST /exam/:id/grading/question/:qId/grade (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch (error) { return NextResponse.json({ detail: error instanceof Error ? error.message : 'Internal error' }, { status: 500 }) }",
+      "userMessage": "error.message or 'Internal error' (English)",
+      "fallbackMessage": "'Internal error'",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 42
+  },
+  {
+    "file": "apps/web/app/api/auth/reset-password/route.ts",
+    "api": "POST /auth/reset-password (BFF)",
+    "errorHandling": {
+      "catchBlock": "catch { const err = await upstream.json().catch(() => ({ detail: '重置密码失败' })); return NextResponse.json(err, { status: upstream.status }) }",
+      "userMessage": "Backend detail or '重置密码失败'",
+      "fallbackMessage": "{ detail: '重置密码失败' }",
+      "showsStatusCode": true,
+      "showsRawError": true
+    },
+    "line": 28
+  },
+  {
+    "file": "apps/web/app/api/auth/2fa-verify/route.ts",
+    "api": "POST /auth/2fa-verify (BFF)",
+    "errorHandling": {
+      "catchBlock": "const err = await upstream.json().catch(() => ({ detail: '验证失败' }))",
+      "userMessage": "Backend detail or '验证失败'",
+      "fallbackMessage": "{ detail: '验证失败' }",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 35
+  },
+  {
+    "file": "apps/web/app/api/socratic/[sessionId]/route.ts",
+    "api": "Socratic SSE proxy (BFF)",
+    "errorHandling": {
+      "catchBlock": "const errText = await upstream.text().catch(() => upstream.statusText)",
+      "userMessage": "Upstream response text or statusText",
+      "fallbackMessage": "upstream.statusText",
+      "showsStatusCode": false,
+      "showsRawError": true
+    },
+    "line": 48
+  }
+]

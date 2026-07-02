@@ -1,10 +1,11 @@
 import type { LearnerState } from '../types/platform'
+import { throwApiError } from '../utils/apiErrors'
 
 const BASE = '/api/platform'
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, { credentials: 'include', ...init })
-  if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+  if (!res.ok) throwApiError(res.status)
   return res.json() as Promise<T>
 }
 

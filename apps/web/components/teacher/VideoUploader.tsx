@@ -29,6 +29,7 @@ import {
   ChangeEvent,
 } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { CheckCircle2, Clapperboard, Film, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -525,7 +526,7 @@ export function VideoUploader({ courseId, onComplete, onClose }: VideoUploaderPr
             aria-hidden="true"
           />
           <div className="flex flex-col items-center gap-2">
-            <span className="text-3xl" aria-hidden="true">🎬</span>
+            <Clapperboard className="h-8 w-8 text-orange-500" aria-hidden="true" />
             <p className="text-sm font-medium text-neutral-700">
               点击选择或拖拽视频文件
             </p>
@@ -556,7 +557,7 @@ export function VideoUploader({ courseId, onComplete, onClose }: VideoUploaderPr
       {/* Selected file info */}
       {state.file && state.phase !== 'idle' && (
         <div className="rounded-lg border border-neutral-200 bg-white px-4 py-3 flex items-center gap-3">
-          <span className="text-2xl shrink-0" aria-hidden="true">🎞️</span>
+          <Film className="h-6 w-6 shrink-0 text-neutral-500" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-neutral-800">{state.file.name}</p>
             <p className="text-xs text-neutral-500">
@@ -573,7 +574,7 @@ export function VideoUploader({ courseId, onComplete, onClose }: VideoUploaderPr
               className="text-xs text-neutral-400 hover:text-neutral-700 shrink-0"
               aria-label="移除已选文件"
             >
-              ✕
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -710,7 +711,8 @@ export function VideoUploader({ courseId, onComplete, onClose }: VideoUploaderPr
 
             {/* Success badge */}
             <div className="flex items-center gap-2 rounded-lg bg-green-50 border border-green-200 px-4 py-2.5">
-              <span className="text-green-600 font-medium text-sm">✓ 上传成功</span>
+              <CheckCircle2 className="h-4 w-4 text-green-600" aria-hidden="true" />
+              <span className="text-green-600 font-medium text-sm">上传成功</span>
             </div>
 
             {/* URL display */}

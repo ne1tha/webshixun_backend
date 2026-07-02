@@ -760,6 +760,147 @@ def _is_uuid(value: str) -> bool:
         return False
 
 
+# ── VideoHeatmapService ────────────────────────────────────────────────────────
+
+_BUCKET_SECONDS = 10  # Heatmap bucket width in seconds
+_HOTSPOT_RATIO = 1.5  # Ratio above average to mark as hotspot
+_MAX_HOTSPOTS = 5     # Per G-web-ux.md §4.2: at most 5 markers on progress bar
+
+
+class VideoHeatmapService:
+    """Aggregates video_event rows into bucket-level hotspot data.
+
+    The heatmap covers paused + seeked events (moments where students stopped
+    or re-watched), buckets them into 10-second intervals, then flags buckets
+    whose count exceeds 1.5× the per-resource average as hotspots.
+
+    Results are cached in Kvrocks for 1 hour to avoid re-scanning all events
+    on every page load.
+    """
+
+    def __init__(self, db: AsyncSession, settings: AppSettings) -> None:
+        self.db = db
+        self.settings = settings
+
+    async def _get_cache(self, key: str) -> dict[str, Any] | None:
+        """Retrieve a cached heatmap payload from Kvrocks, or None on miss/error."""
+        if not self.settings.REDIS_URL:
+            return None
+        try:
+            import json as _json
+            import redis.asyncio as aioredis
+            r = aioredis.from_url(self.settings.REDIS_URL, decode_responses=True, socket_timeout=1.0)
+            raw = await r.get(key)
+            await r.aclose()
+            if raw:
+                return _json.loads(raw)
+        except Exception:
+            pass
+        return None
+
+    async def _set_cache(self, key: str, payload: dict[str, Any]) -> None:
+        """Write heatmap payload to Kvrocks with 1-hour TTL. Silent on error."""
+        if not self.settings.REDIS_URL:
+            return
+        try:
+            import json as _json
+            import redis.asyncio as aioredis
+            r = aioredis.from_url(self.settings.REDIS_URL, decode_responses=True, socket_timeout=1.0)
+            await r.set(key, _json.dumps(payload), ex=3600)
+            await r.aclose()
+        except Exception:
+            pass
+
+    async def get_heatmap(
+        self,
+        resource_id: str,
+        principal_role: str,
+        principal_student_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return heatmap for resource_id.
+
+        Students see hotspots derived from all enrolled students' events for
+        the same resource (class-level density).  Teachers see the same data
+        but the endpoint is not gated to a specific section.
+        """
+        rid = uuid.UUID(resource_id)
+
+        # Permission: resource must exist
+        from .models import ResourceModel
+        resource_row = await self.db.get(ResourceModel, rid)
+        if resource_row is None:
+            raise ContractHTTPError(ErrorCode.NOT_FOUND, f"Resource {resource_id} not found")
+
+        cache_key = f"video_heatmap:{resource_id}"
+        cached = await self._get_cache(cache_key)
+        if cached:
+            return cached
+
+        payload = await self._compute_heatmap(rid, resource_row)
+        await self._set_cache(cache_key, payload)
+        return payload
+
+    async def _compute_heatmap(
+        self, rid: uuid.UUID, resource_row: Any
+    ) -> dict[str, Any]:
+        from .models import VideoEventModel
+        from sqlalchemy import cast, Integer
+        from decimal import Decimal
+
+        # Query all paused/seeked events for this resource
+        result = await self.db.execute(
+            select(VideoEventModel.time_from)
+            .where(
+                VideoEventModel.resource_id == rid,
+                VideoEventModel.verb.in_(["paused", "seeked"]),
+            )
+        )
+        raw_times: list[float] = [float(row[0]) for row in result.all()]
+
+        if not raw_times:
+            return {
+                "resource_id": str(rid),
+                "duration_seconds": 0,
+                "hotspots": [],
+            }
+
+        # Bucket counts: key = bucket_index, value = count
+        bucket_counts: dict[int, int] = {}
+        for t in raw_times:
+            bucket = int(t) // _BUCKET_SECONDS
+            bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
+
+        total = sum(bucket_counts.values())
+        num_buckets = len(bucket_counts)
+        avg = total / num_buckets if num_buckets else 0
+
+        # Determine video duration: use max event time + one bucket
+        max_time = max(raw_times)
+        duration_seconds = int(max_time) + _BUCKET_SECONDS
+
+        # Identify hotspot buckets, sorted by count descending, capped at MAX_HOTSPOTS
+        threshold = avg * _HOTSPOT_RATIO
+        hotspot_buckets = sorted(
+            [(idx, cnt) for idx, cnt in bucket_counts.items() if cnt >= threshold],
+            key=lambda x: -x[1],
+        )[:_MAX_HOTSPOTS]
+
+        hotspots = [
+            {
+                "time_seconds": idx * _BUCKET_SECONDS,
+                "event_count": cnt,
+                "ratio": round(cnt / avg, 2) if avg else 0.0,
+            }
+            for idx, cnt in sorted(hotspot_buckets, key=lambda x: x[0])
+        ]
+
+        return {
+            "resource_id": str(rid),
+            "duration_seconds": duration_seconds,
+            "hotspots": hotspots,
+        }
+
+
 class AnalyticsService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db

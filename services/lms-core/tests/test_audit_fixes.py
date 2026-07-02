@@ -58,7 +58,7 @@ SETTINGS = {
     "JWT_PUBLIC_KEY": _TEST_PUBLIC_KEY,
     "JWT_ISSUER": "edu-platform-test",
     "JWT_AUDIENCE": "edu-platform-clients",
-    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform",
+    "DATABASE_URL": "postgresql+asyncpg://edu_app:EduApp%232026@localhost:15432/edu_platform_test",
     "REDIS_URL": "",
     "ENABLE_DEBUG_ENDPOINTS": False,
     "INTERNAL_API_KEY": "test-internal-secret",
@@ -98,14 +98,22 @@ def _h(token):
 
 def test_settings_missing_jwt_keys_raises():
     """AppSettings without JWT keys must raise at JWT-use time, not silently use hardcoded keys."""
+    import os
     from lms_core.settings import AppSettings
     from lms_core.security import issue_access_token
     import pytest
-    settings = AppSettings()
-    assert settings.JWT_PRIVATE_KEY == ""
-    # Attempting to issue a token must raise
-    with pytest.raises(RuntimeError, match="JWT_PRIVATE_KEY"):
-        issue_access_token(settings, student_id="x", role="student", email="x@x.com")
+    # Sprint0 .env injects JWT keys into os.environ via pytest_configure;
+    # temporarily clear them to test the missing-key code path.
+    saved = {k: os.environ.pop(k, None) for k in ("JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY")}
+    try:
+        settings = AppSettings()
+        assert settings.JWT_PRIVATE_KEY == ""
+        with pytest.raises(RuntimeError, match="JWT_PRIVATE_KEY"):
+            issue_access_token(settings, student_id="x", role="student", email="x@x.com")
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
 
 
 def test_enable_debug_endpoints_default_false():

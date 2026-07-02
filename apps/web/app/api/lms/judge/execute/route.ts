@@ -66,8 +66,13 @@ export async function POST(request: NextRequest) {
   })
 
   if (!upstream.ok) {
-    const text = await upstream.text().catch(() => upstream.statusText)
-    return NextResponse.json({ detail: text }, { status: upstream.status })
+    const status = upstream.status;
+    await upstream.text().catch(() => {});
+    let detail = '操作失败，请稍后重试';
+    if (status === 401 || status === 403) detail = '无权限执行此操作';
+    else if (status === 422) detail = '请求数据有误，请检查后重试';
+    else if (status >= 500 && status < 600) detail = '服务暂时不可用，请稍后重试';
+    return NextResponse.json({ detail }, { status });
   }
 
   const data = await upstream.json()

@@ -16,6 +16,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { BarChart3 } from 'lucide-react'
 import { useUserStore } from '@/lib/store'
 import { lmsApi } from '@/lib/api/lms'
 import type { Course } from '@/lib/types/lms'
@@ -202,6 +203,17 @@ function QuestionBankBrowser({ courseId, selectedTypes, selectedIds, onToggle }:
 // ── Motion tokens ─────────────────────────────────────────────────────────
 const tweenReveal = { type: 'tween' as const, ease: 'easeOut' as const, duration: 0.18 }
 
+interface CompletedExam {
+  exam_id: string
+  exam_title: string
+  course_id: string
+  course_name: string
+  total_students: number
+  graded_count: number
+  total_count: number
+  created_at: string
+}
+
 export default function ExamGeneratePage() {
   const router = useRouter()
   const user = useUserStore((s) => s.user)
@@ -223,6 +235,9 @@ export default function ExamGeneratePage() {
   // Manual mode: selected question ids from the bank
   const [manualSelectedIds, setManualSelectedIds] = useState<Set<string>>(new Set())
   const [manualSelectedQuestions, setManualSelectedQuestions] = useState<GeneratedQuestion[]>([])
+  // Completed exams for quick access
+  const [completedExams, setCompletedExams] = useState<CompletedExam[]>([])
+  const [loadingExams, setLoadingExams] = useState(false)
 
   // Guard: teacher/admin only
   useEffect(() => {
@@ -240,6 +255,13 @@ export default function ExamGeneratePage() {
         if (cs[0]) setCourseId(cs[0].id)
       })
       .catch(() => setError('加载课程失败'))
+
+    // Load completed exams
+    setLoadingExams(true)
+    lmsApi.getExamList(user.id)
+      .then((exams) => setCompletedExams(exams))
+      .catch(() => setCompletedExams([]))
+      .finally(() => setLoadingExams(false))
   }, [user])
 
   const toggleType = useCallback((qt: QuestionType) => {
@@ -346,7 +368,7 @@ export default function ExamGeneratePage() {
   }, [courseId, mode, totalQuestions, diffMin, diffMax, selectedTypes, manualSelectedQuestions])
 
   return (
-    <section className="mx-auto max-w-3xl px-4 py-8">
+    <section className="mx-auto max-w-6xl px-4 py-8">
       {/* Breadcrumb */}
       <nav aria-label="面包屑" className="mb-4 flex items-center gap-1.5 text-sm text-gray-400">
         <Link href="/teacher/dashboard" className="hover:text-gray-700">教师首页</Link>
@@ -354,10 +376,23 @@ export default function ExamGeneratePage() {
         <span className="text-gray-700">智能组卷</span>
       </nav>
 
-      <h1 className="mb-2 text-2xl font-bold text-gray-900">智能组卷</h1>
-      <p className="mb-6 text-sm text-gray-500">
-        选择组卷模式、知识点范围和题目类型，系统将从题库中按条件生成考卷预览。
-      </p>
+      <div className="mb-8 flex items-start justify-between gap-6">
+        <div>
+          <h1 className="mb-2 text-2xl font-bold text-gray-900">智能组卷</h1>
+          <p className="text-sm text-gray-500">
+            选择组卷模式、知识点范围和题目类型，系统将从题库中按条件生成考卷预览。
+          </p>
+        </div>
+        {completedExams.length > 0 && (
+          <Link
+            href="#completed-exams"
+            className="shrink-0 text-sm text-orange-600 hover:text-orange-700 flex items-center gap-1"
+          >
+            <BarChart3 className="h-4 w-4" />
+            查看已创建的考试
+          </Link>
+        )}
+      </div>
 
       <form onSubmit={handleGenerate} className="flex flex-col gap-6">
         {/* Course selector */}
@@ -617,6 +652,106 @@ export default function ExamGeneratePage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Completed Exams Quick Access */}
+      <div id="completed-exams" className="mt-12">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-gray-900">已创建的考试</h2>
+          {loadingExams && (
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+          )}
+        </div>
+
+        {!loadingExams && completedExams.length === 0 && (
+          <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-6 py-8 text-center">
+            <p className="text-sm text-gray-600 mb-2">暂无已创建的考试</p>
+            <p className="text-xs text-gray-500">
+              生成考卷后，可在此快速访问批改和数据分析页面
+            </p>
+          </div>
+        )}
+
+        {completedExams.length > 0 && (
+          <div className="grid gap-4 md:grid-cols-2">
+            {completedExams.map((exam) => {
+              const allGraded = exam.graded_count === exam.total_count && exam.total_count > 0
+              const gradingProgress = exam.total_count > 0
+                ? Math.round((exam.graded_count / exam.total_count) * 100)
+                : 0
+
+              return (
+                <div
+                  key={exam.exam_id}
+                  className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm hover:shadow-md transition-shadow"
+                >
+                  <div className="mb-3">
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <h3 className="text-sm font-semibold text-gray-900 line-clamp-1">
+                        {exam.exam_title}
+                      </h3>
+                      {allGraded && (
+                        <Link
+                          href={`/teacher/exams/${exam.exam_id}/analytics`}
+                          className="shrink-0 rounded-md p-1.5 text-orange-600 hover:bg-orange-50 transition-colors"
+                          aria-label={`查看 ${exam.exam_title} 数据分析`}
+                          title="查看数据分析"
+                        >
+                          <BarChart3 className="h-4 w-4" />
+                        </Link>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      {exam.course_name} · {exam.total_students} 名学生
+                    </p>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="mb-3">
+                    <div className="flex items-center justify-between text-xs text-gray-600 mb-1">
+                      <span>批改进度</span>
+                      <span>{gradingProgress}%</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          allGraded ? 'bg-green-500' : 'bg-orange-500'
+                        }`}
+                        style={{ width: `${gradingProgress}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/teacher/exams/${exam.exam_id}/grade`}
+                      className="flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 text-center transition-colors"
+                    >
+                      批改
+                    </Link>
+                    <Link
+                      href={`/teacher/exams/${exam.exam_id}/analytics`}
+                      className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium text-center transition-colors ${
+                        allGraded
+                          ? 'bg-orange-600 text-white hover:bg-orange-700'
+                          : 'bg-gray-100 text-gray-500 cursor-not-allowed'
+                      }`}
+                      aria-disabled={!allGraded}
+                      title={allGraded ? '查看数据分析' : '批改完成后可查看'}
+                    >
+                      数据分析
+                    </Link>
+                  </div>
+
+                  <p className="mt-2 text-xs text-gray-400">
+                    创建于 {new Date(exam.created_at).toLocaleDateString('zh-CN')}
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
     </section>
   )
 }

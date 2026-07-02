@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import type { GraphHandle } from '@/components/kg/GraphCanvas'
 import type { KgNodeDetail } from '@/lib/types/kg'
 import { TrustBadge } from '@/components/ui/TrustBadge'
+import { KcWeaknessGuideRow } from '@/components/ai/KcWeaknessIndicators'
 
 const BLOOM_LABEL: Record<string, string> = {
   remember: '记忆',
@@ -154,6 +155,11 @@ export default function NodeDrawer({ node, graphRef, onClose }: NodeDrawerProps)
               ))}
           </ul>
         </div>
+      )}
+
+      {/* §4.3 低掌握度引导区 — 学生端：mastery < 0.6 时显示 */}
+      {typeof mastery === 'number' && mastery < 0.6 && (
+        <KcWeaknessGuideRow kcName={node.description ?? ''} kcId={node.id} />
       )}
 
       {/* Start practice — spring on user gesture (tap/click) */}

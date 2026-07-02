@@ -245,7 +245,8 @@ const TEACHER_NAV: NavItem[] = [
   // "/teacher/tasks" prefix covers /teacher/tasks/[id]/grade
   { href: "/teacher/tasks", label: "任务批改", icon: <GradeIcon /> },
   { href: "/teacher/grades", label: "成绩管理", icon: <GradeManageIcon /> },
-  { href: "/teacher/resources/review", label: "资源审核", icon: <ReviewIcon /> },
+  { href: "/teacher/question-banks", label: "题库", icon: <FolderIcon /> },
+  { href: "/teacher/resources?tab=pending", label: "资源管理", icon: <ResourcesIcon /> },
   // 考试管理: entry point to /teacher/exams/generate for AI-assisted exam generation.
   // Source: design/goals/E2-teacher-flow.md §场景5; design/goals/E4-exam-assessment-flow.md
   { href: "/teacher/exams/generate", label: "考试管理", icon: <ExamIcon /> },
@@ -255,6 +256,11 @@ const TEACHER_NAV: NavItem[] = [
   // Different href from "首页" (/teacher/dashboard) to prevent double-active highlight
   // and to serve as a direct deep-link via hash anchor on the page.
   { href: "/teacher/dashboard#analytics", label: "班级分析", icon: <AnalyticsIcon /> },
+];
+
+const ADMIN_NAV: NavItem[] = [
+  { href: "/admin/academic-years", label: "学年管理", icon: <AdminIcon /> },
+  { href: "/admin/semesters", label: "学期管理", icon: <TasksIcon /> },
 ];
 
 /** Build the teacher nav, injecting a direct /teacher/courses/:courseId/materials
@@ -462,6 +468,9 @@ export default function SideNav() {
     role === "teacher" || role === "admin"
       ? buildTeacherNav(primaryCourseId)
       : buildStudentNav(primaryCourseId);
+
+  // Admin role gets additional system management items
+  const adminItems: NavItem[] = role === "admin" ? ADMIN_NAV : [];
   if (role === "admin") items.push(ADMIN_EXTRA);
 
   // Spring animation for user-initiated collapse gesture
@@ -549,6 +558,64 @@ export default function SideNav() {
             </li>
           );
         })}
+
+        {/* Admin-only system management section */}
+        {adminItems.length > 0 && (
+          <>
+            <li className="pt-4 mt-4 border-t border-gray-200">
+              {!collapsed && (
+                <div className="px-3 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                  系统管理
+                </div>
+              )}
+            </li>
+            {adminItems.map(({ href, label, icon }) => {
+              const active = isActive(href, pathname, locationHash);
+              return (
+                <li key={href}>
+                  <Link
+                    href={href}
+                    aria-current={active ? "page" : undefined}
+                    title={collapsed ? label : undefined}
+                    className={`relative flex items-center rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                      active ? "text-orange-700" : "text-gray-700 hover:bg-gray-100"
+                    }`}
+                  >
+                    {active && (
+                      prefersReducedMotion ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md bg-orange-50"
+                        />
+                      ) : (
+                        <motion.span
+                          aria-hidden="true"
+                          layoutId="sidenav-active-bg"
+                          className="absolute inset-0 rounded-md bg-orange-50"
+                          transition={{ type: "tween", duration: 0.2, ease: "easeOut" }}
+                        />
+                      )
+                    )}
+                    <span className="relative z-10 shrink-0">{icon}</span>
+                    <AnimatePresence initial={false}>
+                      {!collapsed && (
+                        <motion.span
+                          key="label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto", transition: { duration: 0.15, delay: 0.05 } }}
+                          exit={{ opacity: 0, width: 0, transition: { duration: 0.1 } }}
+                          className="relative z-10 ml-2 overflow-hidden whitespace-nowrap flex-1"
+                        >
+                          {label}
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                  </Link>
+                </li>
+              );
+            })}
+          </>
+        )}
       </ul>
 
       {/* Collapse toggle — at the bottom */}

@@ -1,10 +1,11 @@
-import type { Course, Task, TaskType, TaskSubmissionConfig, Submission, SubmissionStatus, AntiCopilotSession, VideoEvent, GradeDetail, ExamSession, ExamResult, JudgeRunResult, StudentAnalytics, ClassroomPoll, AttendanceSession, EnrollResult, Announcement, AnnouncementListResponse, CourseStudentsResponse, FeedbackAdoptionByKcResponse, CourseEnrollmentProgress, FoggTriggerResponse, KcAtRiskResponse, ExamAnalytics, ExamGradingOverview, AnonymizedSubmission, ExamReflectionAccess, ExamReflectionSubmit, ExamReflectionResponse } from '../types/lms'
+import type { Course, Task, TaskType, TaskSubmissionConfig, Submission, SubmissionStatus, AntiCopilotSession, VideoEvent, GradeDetail, ExamSession, ExamResult, JudgeRunResult, StudentAnalytics, ClassroomPoll, AttendanceSession, EnrollResult, Announcement, AnnouncementListResponse, CourseStudentsResponse, FeedbackAdoptionByKcResponse, CourseEnrollmentProgress, FoggTriggerResponse, KcAtRiskResponse, ExamAnalytics, ExamGradingOverview, AnonymizedSubmission, ExamReflectionAccess, ExamReflectionSubmit, ExamReflectionResponse, PendingAmendment, AmendmentReviewPayload, AmendmentReviewResult, BatchAmendmentReviewPayload, BatchAmendmentReviewResult, CreatePracticeSetPayload, CreatePracticeSetResult, Section, SectionListResponse, SectionStudent, SectionStudentsResponse, SectionAttendanceSession, AttendanceSessionListResponse, AttendanceRecord, AttendanceRecordsResponse, AttendanceRecordStatus, StudentAttendanceSummary, AttendanceSummary, StudentCourseEnrollment, StudentEnrollmentsResponse, SectionEnrollResult, ChangeSectionResult, CancelWaitlistResult, AmendmentRequestResult, ScheduleSlot, KcSectionMastery, KcStudentMasteryRow, PushKcPracticePayload, PushKcPracticeResult } from '../types/lms'
+import { throwApiError } from '../utils/apiErrors'
 
 const BASE = '/api/lms'
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, { credentials: 'include', ...init })
-  if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+  if (!res.ok) throwApiError(res.status)
   return res.json() as Promise<T>
 }
 
@@ -80,7 +81,7 @@ export const lmsApi = {
     form.append('task_type', 'assignment')
     form.append('code', new Blob([code], { type: 'text/x-python' }), 'solution.py')
     const res = await fetch('/api/lms/submit-code', { method: 'POST', body: form, credentials: 'include' })
-    if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status })
+    if (!res.ok) throwApiError(res.status)
     return res.json() as Promise<{ submission_id: string; status: SubmissionStatus; grading_engine: string }>
   },
 
@@ -644,6 +645,23 @@ export const lmsApi = {
   }> =>
     req('/exam/generate', json('POST', body)),
 
+  /**
+   * Get list of exams created by the current teacher.
+   * Returns exams with grading progress for quick access.
+   * GET /exam/list?teacher_id={teacherId}
+   */
+  getExamList: (teacherId: string): Promise<Array<{
+    exam_id: string
+    exam_title: string
+    course_id: string
+    course_name: string
+    total_students: number
+    graded_count: number
+    total_count: number
+    created_at: string
+  }>> =>
+    req(`/exam/list?teacher_id=${encodeURIComponent(teacherId)}`),
+
   // ── Exam grading delegation (teacher/TA collaboration) ───────────────────────
 
   /**
@@ -731,4 +749,338 @@ export const lmsApi = {
     if (recentWindow !== undefined) params.set('recent_window', String(recentWindow))
     return req(`/adaptive/next-difficulty/${encodeURIComponent(studentId)}?${params.toString()}`)
   },
+
+  // ── Teacher: leave-request review ──────────────────────────────────────────
+
+  /** GET /attendance-sessions/{sessionId}/amendments — teacher-only */
+  getSessionAmendments: (sessionId: string): Promise<{ data: PendingAmendment[] }> =>
+    req<{ data: PendingAmendment[] }>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/amendments`
+    ),
+
+  /** PATCH /attendance-sessions/{sessionId}/records/{recordId}/amendments/{amendmentId}/review */
+  reviewAmendment: (
+    sessionId: string,
+    recordId: string,
+    amendmentId: string,
+    payload: AmendmentReviewPayload
+  ): Promise<AmendmentReviewResult> =>
+    req<AmendmentReviewResult>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/records/${encodeURIComponent(recordId)}/amendments/${encodeURIComponent(amendmentId)}/review`,
+      json('PATCH', payload)
+    ),
+
+  /** PATCH /attendance-sessions/{sessionId}/amendments/batch-review */
+  batchReviewAmendments: (
+    sessionId: string,
+    payload: BatchAmendmentReviewPayload
+  ): Promise<BatchAmendmentReviewResult> =>
+    req<BatchAmendmentReviewResult>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/amendments/batch-review`,
+      json('PATCH', payload)
+    ),
+
+  // ── Practice set ─────────────────────────────────────────────────────────
+
+  /** POST /practice-sets — push targeted practice to unmastered students */
+  createPracticeSet: (payload: CreatePracticeSetPayload): Promise<CreatePracticeSetResult> =>
+    req<CreatePracticeSetResult>('/practice-sets', json('POST', payload)),
+
+  // ── KC mastery (knowledge graph teacher sidebar) ──────────────────────────
+
+  /** GET /kc/{kcId}/section/{sectionId}/mastery */
+  getKcSectionMastery: (kcId: string, sectionId: string): Promise<KcSectionMastery> =>
+    req<KcSectionMastery>(`/kc/${encodeURIComponent(kcId)}/section/${encodeURIComponent(sectionId)}/mastery`),
+
+  /** GET /kc/{kcId}/section/{sectionId}/teaching-recommendations */
+  getKcTeachingRecommendations: (kcId: string, sectionId: string): Promise<Array<{ text: string }>> =>
+    req<Array<{ text: string }>>(`/kc/${encodeURIComponent(kcId)}/section/${encodeURIComponent(sectionId)}/teaching-recommendations`),
+
+  /** POST /kc/{kcId}/section/{sectionId}/push-practice */
+  pushKcPractice: (kcId: string, sectionId: string, payload: PushKcPracticePayload): Promise<PushKcPracticeResult> =>
+    req<PushKcPracticeResult>(
+      `/kc/${encodeURIComponent(kcId)}/section/${encodeURIComponent(sectionId)}/push-practice`,
+      json('POST', payload)
+    ),
+
+  // ── G-package: Academic Years & Semesters ────────────────────────────────
+
+  /** GET /academic-years */
+  getAcademicYears: (opts?: { page?: number; page_size?: number }): Promise<{
+    data: Array<{ academic_year_id: string; name: string; start_date: string; end_date: string; is_current: boolean; created_at: string }>;
+    total: number;
+    page: number;
+    page_size: number;
+  }> => {
+    const params = new URLSearchParams()
+    if (opts?.page) params.set('page', String(opts.page))
+    if (opts?.page_size) params.set('page_size', String(opts.page_size))
+    return req(`/academic-years?${params.toString()}`)
+  },
+
+  /** POST /academic-years (admin only) */
+  createAcademicYear: (body: { name: string; start_date: string; end_date: string; is_current?: boolean }) =>
+    req('/academic-years', json('POST', body)),
+
+  /** PATCH /academic-years/{id} (admin only) */
+  updateAcademicYear: (ayId: string, body: { start_date?: string; end_date?: string; is_current?: boolean }) =>
+    req(`/academic-years/${encodeURIComponent(ayId)}`, json('PATCH', body)),
+
+  /** DELETE /academic-years/{id} (admin only) */
+  deleteAcademicYear: (ayId: string) =>
+    req(`/academic-years/${encodeURIComponent(ayId)}`, { method: 'DELETE' }),
+
+  /** GET /semesters */
+  getSemesters: (opts?: { is_current?: boolean; page?: number; page_size?: number }): Promise<{
+    data: Array<{
+      semester_id: string;
+      academic_year_id: string;
+      name: string;
+      term_order: number;
+      start_date: string;
+      end_date: string;
+      enrollment_start: string;
+      enrollment_end: string;
+      is_current: boolean;
+      academic_year_name?: string;
+      created_at: string;
+    }>;
+    total: number;
+    page: number;
+    page_size: number;
+  }> => {
+    const params = new URLSearchParams()
+    if (opts?.is_current !== undefined) params.set('is_current', String(opts.is_current))
+    if (opts?.page) params.set('page', String(opts.page))
+    if (opts?.page_size) params.set('page_size', String(opts.page_size))
+    return req(`/semesters?${params.toString()}`)
+  },
+
+  /** POST /semesters (admin only) */
+  createSemester: (body: {
+    academic_year_id: string;
+    name: string;
+    term_order: number;
+    start_date: string;
+    end_date: string;
+    enrollment_start: string;
+    enrollment_end: string;
+    is_current?: boolean;
+  }) => req('/semesters', json('POST', body)),
+
+  /** PATCH /semesters/{id} (admin only) */
+  updateSemester: (semId: string, body: {
+    name?: string;
+    start_date?: string;
+    end_date?: string;
+    enrollment_start?: string;
+    enrollment_end?: string;
+    is_current?: boolean;
+  }) => req(`/semesters/${encodeURIComponent(semId)}`, json('PATCH', body)),
+
+  /** DELETE /semesters/{id} (admin only) */
+  deleteSemester: (semId: string) =>
+    req(`/semesters/${encodeURIComponent(semId)}`, { method: 'DELETE' }),
+
+  // ── Section management ────────────────────────────────────────────────────
+
+  /** GET /courses/{courseId}/sections */
+  getSections: (
+    courseId: string,
+    params?: { page?: number; page_size?: number }
+  ): Promise<SectionListResponse> => {
+    const qs = new URLSearchParams()
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.page_size) qs.set('page_size', String(params.page_size))
+    const q = qs.toString()
+    return req<SectionListResponse>(`/courses/${encodeURIComponent(courseId)}/sections${q ? `?${q}` : ''}`)
+  },
+
+  /** POST /courses/{courseId}/sections */
+  createSection: (courseId: string, body: {
+    semester_id: string
+    section_code: string
+    max_enrollment: number
+    location?: string
+    schedule_json?: unknown[]
+    attendance_threshold?: number
+  }): Promise<Section> =>
+    req<Section>(`/courses/${encodeURIComponent(courseId)}/sections`, json('POST', body)),
+
+  /** GET /sections/{id} */
+  getSection: (sectionId: string): Promise<Section> =>
+    req<Section>(`/sections/${encodeURIComponent(sectionId)}`),
+
+  /** PATCH /sections/{id} */
+  updateSection: (sectionId: string, body: Partial<Pick<Section, 'attendance_threshold' | 'location' | 'max_enrollment'> & { status?: Section['status']; schedule_json?: unknown[] }>): Promise<Section> =>
+    req<Section>(`/sections/${encodeURIComponent(sectionId)}`, json('PATCH', body)),
+
+  /** GET /sections/{id}/students */
+  getSectionStudents: (
+    sectionId: string,
+    params?: { page?: number; page_size?: number }
+  ): Promise<SectionStudentsResponse> => {
+    const qs = new URLSearchParams()
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.page_size) qs.set('page_size', String(params.page_size))
+    const q = qs.toString()
+    return req<SectionStudentsResponse>(`/sections/${encodeURIComponent(sectionId)}/students${q ? `?${q}` : ''}`)
+  },
+
+  // ── Attendance sessions ───────────────────────────────────────────────────
+
+  /** GET /sections/{id}/attendance-sessions */
+  getAttendanceSessions2: (
+    sectionId: string,
+    params?: { status?: 'open' | 'closed'; page?: number; page_size?: number }
+  ): Promise<AttendanceSessionListResponse> => {
+    const qs = new URLSearchParams()
+    if (params?.status) qs.set('status', params.status)
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.page_size) qs.set('page_size', String(params.page_size))
+    const q = qs.toString()
+    return req<AttendanceSessionListResponse>(`/sections/${encodeURIComponent(sectionId)}/attendance-sessions${q ? `?${q}` : ''}`)
+  },
+
+  /** POST /sections/{id}/attendance-sessions */
+  createAttendanceSession: (
+    sectionId: string,
+    data: { title: string; check_in_method?: 'code' | 'qr' | 'gps' }
+  ): Promise<SectionAttendanceSession> =>
+    req<SectionAttendanceSession>(
+      `/sections/${encodeURIComponent(sectionId)}/attendance-sessions`,
+      json('POST', data)
+    ),
+
+  /** PATCH /attendance-sessions/{id} */
+  closeAttendanceSession: (sessionId: string): Promise<SectionAttendanceSession> =>
+    req<SectionAttendanceSession>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}`,
+      json('PATCH', { status: 'closed' })
+    ),
+
+  /** GET /attendance-sessions/{id}/records */
+  getAttendanceRecords: (
+    sessionId: string,
+    params?: { page?: number; page_size?: number }
+  ): Promise<AttendanceRecordsResponse> => {
+    const qs = new URLSearchParams()
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.page_size) qs.set('page_size', String(params.page_size))
+    const q = qs.toString()
+    return req<AttendanceRecordsResponse>(`/attendance-sessions/${encodeURIComponent(sessionId)}/records${q ? `?${q}` : ''}`)
+  },
+
+  /** PATCH /attendance-sessions/{id}/records/{studentId} */
+  updateAttendanceRecord: (
+    sessionId: string,
+    studentId: string,
+    data: { status: AttendanceRecordStatus; note?: string }
+  ): Promise<AttendanceRecord> =>
+    req<AttendanceRecord>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/records/${encodeURIComponent(studentId)}`,
+      json('PATCH', data)
+    ),
+
+  /** POST /attendance-sessions/{id}/records/batch */
+  submitAttendanceBatch: (
+    sessionId: string,
+    records: Array<{ student_id: string; status: AttendanceRecordStatus; note?: string }>
+  ): Promise<{ updated: number }> =>
+    req<{ updated: number }>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/records/batch`,
+      json('POST', { records })
+    ),
+
+  // ── Student attendance ────────────────────────────────────────────────────
+
+  /** GET /enrollments — student's own enrollments */
+  getStudentEnrollments: (params?: { course_id?: string }): Promise<StudentEnrollmentsResponse> => {
+    const qs = new URLSearchParams()
+    if (params?.course_id) qs.set('course_id', params.course_id)
+    const q = qs.toString()
+    return req<StudentEnrollmentsResponse>(`/enrollments${q ? `?${q}` : ''}`)
+  },
+
+  /** GET /enrollments/{id}/attendance-summary */
+  getStudentAttendanceSummary: (enrollmentId: string): Promise<StudentAttendanceSummary> =>
+    req<StudentAttendanceSummary>(
+      `/enrollments/${encodeURIComponent(enrollmentId)}/attendance-summary?detail=true`
+    ),
+
+  /** GET /enrollments/{id}/attendance-summary (light version) */
+  getAttendanceSummary: (enrollmentId: string): Promise<AttendanceSummary> =>
+    req<AttendanceSummary>(`/enrollments/${encodeURIComponent(enrollmentId)}/attendance-summary`),
+
+  /** POST /attendance-sessions/{sessionId}/records/{recordId}/amendments */
+  submitAmendmentRequest: (
+    sessionId: string,
+    recordId: string,
+    reason: string,
+    attachmentUrl?: string
+  ): Promise<AmendmentRequestResult> =>
+    req<AmendmentRequestResult>(
+      `/attendance-sessions/${encodeURIComponent(sessionId)}/records/${encodeURIComponent(recordId)}/amendments`,
+      json('POST', {
+        reason,
+        ...(attachmentUrl ? { attachment_url: attachmentUrl } : {}),
+      })
+    ),
+
+  // ── Enrollment management ──────────────────────────────────────────────────
+
+  /** POST /sections/{id}/enroll */
+  enrollInSection: (sectionId: string): Promise<SectionEnrollResult> =>
+    req<SectionEnrollResult>(
+      `/sections/${encodeURIComponent(sectionId)}/enroll`,
+      json('POST', {})
+    ),
+
+  /** POST /enrollments/{id}/change-section */
+  changeSection: (enrollmentId: string, newSectionId: string): Promise<ChangeSectionResult> =>
+    req<ChangeSectionResult>(
+      `/enrollments/${encodeURIComponent(enrollmentId)}/change-section`,
+      json('POST', { new_section_id: newSectionId })
+    ),
+
+  /** @alias changeSection — kept for backwards-compat with older pages */
+  changeSectionEnrollment: (enrollmentId: string, newSectionId: string): Promise<ChangeSectionResult> =>
+    req<ChangeSectionResult>(
+      `/enrollments/${encodeURIComponent(enrollmentId)}/change-section`,
+      json('POST', { new_section_id: newSectionId })
+    ),
+
+  /** DELETE /enrollments/{id}/waitlist */
+  cancelWaitlist: (enrollmentId: string): Promise<CancelWaitlistResult> =>
+    req<CancelWaitlistResult>(
+      `/enrollments/${encodeURIComponent(enrollmentId)}/waitlist`,
+      { method: 'DELETE' }
+    ),
+
+  /**
+   * Convenience: fetch the student's current enrollment for a given course.
+   * Returns null when the student has no enrollment for that course.
+   */
+  getStudentCourseEnrollment: async (courseId: string): Promise<import('@/lib/types/lms').StudentCourseEnrollment | null> => {
+    const res = await req<import('@/lib/types/lms').StudentEnrollmentsResponse>(`/enrollments?course_id=${encodeURIComponent(courseId)}`)
+    return res.data.find((e) => e.course_id === courseId) ?? null
+  },
+
+  // ── Groups ────────────────────────────────────────────────────────────────
+
+  /** GET /sections/{id}/groups — list groups for a section */
+  getSectionGroups: (sectionId: string): Promise<import('@/lib/types/lms').GroupListResponse> =>
+    req<import('@/lib/types/lms').GroupListResponse>(`/sections/${encodeURIComponent(sectionId)}/groups`),
+
+  /** GET /students/me/groups?section_id={id} — student: my group in this section */
+  getMyGroup: (sectionId: string): Promise<import('@/lib/types/lms').GroupWithMembers | null> =>
+    req<import('@/lib/types/lms').GroupWithMembers | null>(`/students/me/groups?section_id=${encodeURIComponent(sectionId)}`).catch(() => null),
+
+  /** POST /sections/{id}/groups */
+  createGroup: (sectionId: string, data: { name: string; description?: string; max_members?: number }): Promise<import('@/lib/types/lms').Group> =>
+    req<import('@/lib/types/lms').Group>(`/sections/${encodeURIComponent(sectionId)}/groups`, json('POST', data)),
+
+  /** POST /groups/{id}/disband */
+  disbandGroup: (groupId: string): Promise<void> =>
+    req<void>(`/groups/${encodeURIComponent(groupId)}/disband`, json('POST', {})),
 }

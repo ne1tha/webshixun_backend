@@ -201,16 +201,19 @@ function ResetPasswordForm() {
         return;
       }
       const data = await res.json().catch(() => ({})) as { detail?: string; attempts_left?: number };
-      const detail = data.detail ?? "";
       if (res.status === 429) {
         dispatch({ type: "SET_LOCKED_OUT" });
         return;
       }
-      if (detail.toLowerCase().includes("expired") || detail.toLowerCase().includes("invalid")) {
-        dispatch({ type: "SET_SERVER_ERROR", msg: "验证码已过期" });
-      } else {
-        dispatch({ type: "SET_SERVER_ERROR", msg: detail || "重置密码失败，请稍后重试" });
-      }
+      const RESET_ERROR_MAP: Record<number, string> = {
+        400: "验证码无效，请重试",
+        401: "验证码已过期，请重新获取",
+        422: "请求格式有误，请刷新页面重试",
+      };
+      dispatch({
+        type: "SET_SERVER_ERROR",
+        msg: RESET_ERROR_MAP[res.status] ?? "重置密码失败，请稍后重试",
+      });
       if (typeof data.attempts_left === "number") {
         dispatch({ type: "SET_ATTEMPTS", n: data.attempts_left });
       }
