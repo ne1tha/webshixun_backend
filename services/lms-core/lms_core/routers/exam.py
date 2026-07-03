@@ -76,6 +76,12 @@ class JudgeRunRequest(BaseModel):
     stdin: str | None = None
 
 
+class JudgeExecuteRequest(BaseModel):
+    source_code: str = Field(..., min_length=1)
+    language: str = Field(default="python", pattern="^python$")
+    stdin: str | None = None
+
+
 class JudgeRunResponse(BaseModel):
     stdout: str | None
     stderr: str | None
@@ -283,6 +289,121 @@ async def judge_run(
         time=data.get("time"),
         memory=data.get("memory"),
     )
+
+
+@exam_router.post(
+    "/judge/execute",
+    response_model=JudgeRunResponse,
+    summary="通用代码执行兼容端点（不计分）",
+)
+async def judge_execute(
+    req: JudgeExecuteRequest,
+    principal: CurrentPrincipal,
+    settings: AppSettings = Depends(get_settings),
+) -> JudgeRunResponse:
+    """Compatibility facade for BFF /api/lms/judge/execute.
+
+    This route intentionally performs no grading and writes no exam state.  It
+    only forwards authenticated Python code-run requests to the configured
+    Execution Runner and returns the runner result, matching the mobile/web
+    code-runner contract without requiring an exam_session_id.
+    """
+    runner_url = _execution_runner_url(settings)
+    payload = {
+        "source_code": req.source_code,
+        "language_id": 71,
+        "stdin": req.stdin or "",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(f"{runner_url}/submissions?wait=true", json=payload)
+    except httpx.ConnectError:
+        raise ContractHTTPError(
+            ErrorCode.SERVICE_UNAVAILABLE, "Execution Runner 服务不可用"
+        )
+    except httpx.TimeoutException:
+        raise ContractHTTPError(
+            ErrorCode.SERVICE_UNAVAILABLE, "Execution Runner 响应超时"
+        )
+
+    if resp.status_code == 503:
+        raise ContractHTTPError(
+            ErrorCode.SERVICE_UNAVAILABLE, "Execution Runner 服务不可用"
+        )
+
+    data = resp.json()
+    return JudgeRunResponse(
+        stdout=data.get("stdout"),
+        stderr=data.get("stderr"),
+        compile_output=data.get("compile_output"),
+        status=data.get("status", {"id": 0, "description": "Unknown"}),
+        time=data.get("time"),
+        memory=data.get("memory"),
+    )
+
+
+def _exam_grading_not_implemented() -> None:
+    raise ContractHTTPError(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        "Exam grading dashboard facade is not implemented on this backend runtime",
+        details={
+            "capability": "exam_grading_dashboard",
+            "status": "not_implemented",
+            "safe_fallback": "hide_or_mark_unavailable",
+        },
+    )
+
+
+@exam_router.get("/exam/{exam_id}/grading/overview")
+async def grading_overview_facade(
+    exam_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
+
+
+@exam_router.post("/exam/{exam_id}/grading/publish")
+async def grading_publish_facade(
+    exam_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
+
+
+@exam_router.post("/exam/{exam_id}/grading/delegate")
+async def grading_delegate_facade(
+    exam_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
+
+
+@exam_router.delete("/exam/{exam_id}/grading/delegate/{question_id}")
+async def grading_delegate_delete_facade(
+    exam_id: str,
+    question_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
+
+
+@exam_router.post("/exam/{exam_id}/grading/question/{question_id}/grade")
+async def grading_question_grade_facade(
+    exam_id: str,
+    question_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
+
+
+@exam_router.get("/exam/{exam_id}/grading/question/{question_id}/submissions")
+async def grading_question_submissions_facade(
+    exam_id: str,
+    question_id: str,
+    principal: Annotated[CurrentPrincipal, Depends(require_roles("teacher", "admin"))],
+) -> dict[str, object]:
+    _exam_grading_not_implemented()
 
 
 # ── POST /exam/judge-submit ───────────────────────────────────────────────────

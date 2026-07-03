@@ -116,6 +116,14 @@ class PatchSettingsBody(BaseModel):
         return v
 
 
+class StudentProfilePatchBody(BaseModel):
+    prior_knowledge_level: str | None = None
+    learning_goals: list[str] | None = None
+    daily_minutes: int | None = None
+    help_seeking_style: str | None = None
+    free_text_note: str | None = None
+
+
 class ChangeEmailBody(BaseModel):
     new_email: EmailStr
 
@@ -245,6 +253,39 @@ async def patch_profile_settings(
         student.name = body.name
     await db.flush()
     return {"student_id": str(student.id), "name": student.name}
+
+
+@profile_router.patch("/students/me/profile")
+async def patch_students_me_profile(
+    body: StudentProfilePatchBody,
+    principal: CurrentPrincipal,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Compatibility alias for first-run onboarding profile answers.
+
+    The web/Harmony BFF already forwards onboarding questionnaire payloads to
+    PATCH /api/v1/students/me/profile.  LMS Core stores those answers in the
+    authenticated student's profile_json without accepting caller-supplied IDs,
+    preserving the existing token-derived identity boundary.
+    """
+    student = await _get_student(db, principal.student_id)
+
+    existing_profile = dict(student.profile_json or {})
+    existing_onboarding = dict(existing_profile.get("onboarding") or {})
+    incoming = body.model_dump(exclude_unset=True)
+    existing_onboarding.update(incoming)
+
+    updated_at = datetime.now(timezone.utc).isoformat()
+    existing_profile["onboarding"] = existing_onboarding
+    existing_profile["onboarding_updated_at"] = updated_at
+    student.profile_json = existing_profile
+    await db.flush()
+
+    return {
+        "student_id": str(student.id),
+        "profile": existing_onboarding,
+        "updated_at": updated_at,
+    }
 
 
 @profile_router.post("/profile/change-email", status_code=status.HTTP_202_ACCEPTED)
@@ -811,3 +852,38 @@ async def verify_2fa_login(
         "role": student.role,
         "student_id": student_id,
     }
+
+
+@profile_router.post("/auth/passkey/login-options")
+async def passkey_login_options() -> dict[str, Any]:
+    """Explicit passkey-login facade.
+
+    This closes the previous 404 contract gap without pretending WebAuthn is
+    production-ready.  Full passkey registration/verification requires a
+    persisted challenge store and cryptographic attestation/assertion checks,
+    so the endpoint returns a machine-readable unavailable response for W1.
+    """
+    raise ContractHTTPError(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        "Passkey login is not enabled on this backend runtime",
+        details={
+            "capability": "passkey_login",
+            "status": "not_implemented",
+            "safe_fallback": "password_login",
+        },
+    )
+
+
+@profile_router.post("/auth/passkey/login-verify")
+async def passkey_login_verify(body: PasskeyLoginVerifyBody) -> dict[str, Any]:
+    """Explicit passkey verification facade; never issues fake tokens."""
+    raise ContractHTTPError(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        "Passkey login is not enabled on this backend runtime",
+        details={
+            "capability": "passkey_login",
+            "status": "not_implemented",
+            "safe_fallback": "password_login",
+            "credential_id_present": bool(body.id),
+        },
+    )

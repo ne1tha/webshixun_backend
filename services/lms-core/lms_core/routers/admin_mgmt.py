@@ -155,6 +155,24 @@ def _user_row(s: StudentModel) -> dict[str, Any]:
     }
 
 
+@admin_mgmt_router.get("/admin/users/{user_id}")
+async def get_user_detail(
+    user_id: str,
+    principal: AdminPrincipal,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise ContractHTTPError(ErrorCode.BAD_REQUEST, "无效的 user_id")
+
+    student = await db.get(StudentModel, uid)
+    if student is None:
+        raise ContractHTTPError(ErrorCode.NOT_FOUND, "用户不存在")
+
+    return _user_row(student)
+
+
 @admin_mgmt_router.post("/admin/users", status_code=status.HTTP_201_CREATED)
 async def create_user(
     body: CreateUserBody,
